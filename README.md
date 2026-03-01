@@ -240,6 +240,7 @@ notepad .env
 # Available scripts (double-click in File Explorer):
 
 install_all.bat            - One-click install all dependencies (RECOMMENDED)
+install_pytorch_cuda.bat   - Install CUDA-enabled PyTorch for GPU acceleration (for Whisper ASR)
 check_dependencies.bat     - Verify all dependencies are installed
 start_no_vision.bat        - Start without vision model (faster, ~1GB less RAM)
 start_vision.bat           - Start with local SmolVLM2 vision model
@@ -261,6 +262,27 @@ uv pip install git+https://github.com/pollen-robotics/reachy_mini.git
 3. Make sure `.env` file exists (copy from `.env.example`)
 4. Check that no other ClawBody instances are running
 5. Verify OpenClaw gateway is accessible
+
+**GPU Acceleration for Whisper ASR**:
+
+If you have an NVIDIA GPU (RTX 3060 or better recommended) and want to use Whisper ASR with GPU acceleration:
+
+```batch
+# After installing dependencies, run:
+install_pytorch_cuda.bat
+```
+
+This will install PyTorch with CUDA 12.4 support, enabling:
+- ~5-10x faster Whisper inference (RTX 4070 SUPER)
+- Real-time speech recognition with lower latency
+- Support for larger Whisper models (small, medium, large)
+
+To verify GPU acceleration:
+```python
+import torch
+print(f"CUDA available: {torch.cuda.is_available()}")
+print(f"GPU: {torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'N/A'}")
+```
 
 ## ⚙️ Configuration
 
