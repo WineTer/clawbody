@@ -217,6 +217,20 @@ cd clawbody
 **Note**: The startup scripts are designed for **cmd.exe**, not Git Bash.
 
 ```batch
+# First-time setup:
+git clone https://github.com/WineTer/clawbody.git
+cd clawbody
+uv sync
+
+# IMPORTANT: Install Reachy Mini SDK separately
+# (Not available on PyPI, must install from GitHub)
+.venv\Scripts\pip.exe install git+https://github.com/pollen-robotics/reachy_mini.git
+
+# Copy environment file
+copy .env.example .env
+# Edit .env with your API keys
+notepad .env
+
 # Double-click these scripts in File Explorer:
 
 check_dependencies.bat    - Verify all dependencies are installed
@@ -226,6 +240,11 @@ restart_simple.bat         - Simple restart (kills process on port 7861)
 ```
 
 **Important**: Always run `.bat` scripts from Windows Explorer or cmd.exe, NOT from Git Bash.
+
+**If startup fails with "ModuleNotFoundError: No module named 'reachy_mini'"**:
+```batch
+.venv\Scripts\pip.exe install git+https://github.com/pollen-robotics/reachy_mini.git
+```
 
 **If startup fails**:
 1. Run `check_dependencies.bat` to verify dependencies

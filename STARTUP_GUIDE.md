@@ -1,5 +1,32 @@
 # ClawBody 启动参数指南
 
+## 环境设置
+
+### 首次安装
+
+```bash
+# 1. 克隆项目（如果还没有）
+git clone https://github.com/WineTer/clawbody.git
+cd clawbody
+
+# 2. 安装 Python 依赖
+uv sync
+
+# 3. 安装 Reachy Mini SDK（重要！）
+# Reachy Mini SDK 不在 PyPI 上，需要从 GitHub 安装
+.venv\Scripts\pip.exe install git+https://github.com/pollen-robotics/reachy_mini.git
+
+# 4. 复制配置文件
+copy .env.example .env
+
+# 5. 编辑 .env 文件，填入你的 API 密钥
+notepad .env
+```
+
+### 验证安装
+
+运行 `check_dependencies.bat` 确保所有依赖都已安装。
+
 ## 快速启动
 
 ### 标准启动（带视觉模型）

@@ -25,6 +25,7 @@ set MISSING=0
 
 REM 检查每个关键依赖
 for %%P in (
+    "reachy_mini"
     "openai"
     "websockets"
     "gradio"
@@ -48,7 +49,10 @@ echo.
 if %MISSING%==1 (
     echo ❌ 发现缺失的依赖包！
     echo.
-    echo 请运行: uv sync
+    echo 安装步骤：
+    echo 1. 运行: uv sync
+    echo 2. 如果 reachy_mini 缺失，运行:
+    echo    .venv\Scripts\pip.exe install git+https://github.com/pollen-robotics/reachy_mini.git
     echo.
 ) else (
     echo ✅ 所有依赖包都已安装！
