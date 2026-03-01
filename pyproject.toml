@@ -74,6 +74,9 @@ dependencies = [
 
     # Audio conversion for TTS
     "pydub>=0.25.0",
+
+    # Pip (for installing packages not on PyPI like reachy_mini)
+    "pip",
 ]
 
 # Note: reachy-mini SDK must be installed separately from the robot or GitHub:
