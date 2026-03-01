@@ -601,13 +601,12 @@ def launch_web_control(
                             frame = camera_worker.latest_frame
                             status_lines.append(f"📹 帧大小: {frame.shape[1]}x{frame.shape[0]}")
 
-                            # Try to detect a face
+                            # Try to detect a face using correct API
                             try:
-                                detections = camera_worker.head_tracker.detect_faces(frame)
-                                if detections is not None and len(detections) > 0:
-                                    status_lines.append(f"✅ 检测到 {len(detections)} 个人脸")
-                                    for i, det in enumerate(detections[:3]):  # Show first 3
-                                        status_lines.append(f"   人脸{i+1}: {det}")
+                                face_center, roll = camera_worker.head_tracker.get_head_position(frame)
+                                if face_center is not None:
+                                    status_lines.append(f"✅ 检测到人脸")
+                                    status_lines.append(f"   位置: x={face_center[0]:.2f}, y={face_center[1]:.2f}")
                                 else:
                                     status_lines.append("⚠️ 未检测到人脸")
                             except Exception as e:
