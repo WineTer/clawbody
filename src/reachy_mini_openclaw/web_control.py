@@ -642,9 +642,15 @@ def launch_web_control(
 
                 def toggle_face_tracking(enabled):
                     panel.state.face_tracking_enabled = enabled
-                    # Update camera_worker if available
-                    if panel.state.voice_handler and panel.state.voice_handler.deps.camera_worker:
+                    # Update voice handler (which will update camera_worker)
+                    # This is important because voice_handler needs to know the user's preference
+                    # so it doesn't auto-re-enable after TTS if user disabled it
+                    if panel.state.voice_handler:
+                        panel.state.voice_handler.set_face_tracking_enabled(enabled)
+                    elif panel.state.voice_handler and panel.state.voice_handler.deps.camera_worker:
+                        # Fallback if voice_handler doesn't have the method yet
                         panel.state.voice_handler.deps.camera_worker.set_head_tracking_enabled(enabled)
+
                     status = "✅ 人脸追踪已启用" if enabled else "⏸️ 人脸追踪已暂停"
                     panel.add_log(f"人脸追踪 {'启用' if enabled else '禁用'}")
                     return status

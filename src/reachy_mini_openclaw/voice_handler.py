@@ -416,6 +416,9 @@ class VoiceHandler(AsyncStreamHandler):
         self.auto_reply_enabled = True
         self._command_queue: asyncio.Queue[str] = asyncio.Queue()
 
+        # User preference for face tracking (persists across TTS playback)
+        self._user_face_tracking_preference = True  # User's preferred setting
+
         # Audio playing state for face tracking control
         self._is_playing_audio = False
         self._audio_playback_lock = asyncio.Lock()
@@ -631,14 +634,17 @@ class VoiceHandler(AsyncStreamHandler):
                     async with self._audio_playback_lock:
                         self._is_playing_audio = True
                         if self.deps.camera_worker and self.deps.camera_worker.head_tracker:
-                            was_enabled = self.deps.camera_worker.is_head_tracking_enabled
+                            # Save user's current preference (not just current state)
+                            was_enabled_by_user = self._user_face_tracking_preference
                             self.deps.camera_worker.set_head_tracking_enabled(False)
-                            logger.debug(f"Face tracking disabled during TTS playback (will re-enable in {re_enable_delay:.1f}s)")
+                            logger.debug(f"Face tracking disabled during TTS playback (will re-enable in {re_enable_delay:.1f}s if user preference is enabled)")
 
                             # Schedule re-enabling face tracking after playback
-                            asyncio.create_task(self._re_enable_face_tracking_after_delay(
-                                re_enable_delay, was_enabled
-                            ))
+                            # Only re-enable if user has it enabled in their preferences
+                            if was_enabled_by_user:
+                                asyncio.create_task(self._re_enable_face_tracking_after_delay(
+                                    re_enable_delay
+                                ))
 
                     # Queue audio for playback
                     await self.output_queue.put((sample_rate, audio_data))
@@ -659,23 +665,25 @@ class VoiceHandler(AsyncStreamHandler):
                     logger.error("TTS synthesis failed after all retries")
                     raise
 
-    async def _re_enable_face_tracking_after_delay(self, delay: float, was_enabled: bool) -> None:
-        """Re-enable face tracking after a delay.
+    async def _re_enable_face_tracking_after_delay(self, delay: float) -> None:
+        """Re-enable face tracking after a delay if user prefers it enabled.
 
         Args:
             delay: Delay in seconds before re-enabling
-            was_enabled: Whether face tracking was enabled before we disabled it
         """
         try:
             await asyncio.sleep(delay)
             async with self._audio_playback_lock:
-                # Only re-enable if we're still in "playing audio" state
-                # (prevents race conditions if new audio started)
-                if self._is_playing_audio and self.deps.camera_worker:
+                # Only re-enable if user prefers it enabled
+                if self._user_face_tracking_preference and self.deps.camera_worker:
                     self._is_playing_audio = False
-                    if was_enabled and self.deps.camera_worker.head_tracker:
+                    if self.deps.camera_worker.head_tracker:
                         self.deps.camera_worker.set_head_tracking_enabled(True)
                         logger.debug("Face tracking re-enabled after TTS playback completed")
+                else:
+                    # Clear the playing audio state even if we don't re-enable tracking
+                    self._is_playing_audio = False
+                    logger.debug("TTS playback completed, face tracking remains disabled per user preference")
         except Exception as e:
             logger.warning(f"Error re-enabling face tracking: {e}")
 
@@ -835,7 +843,22 @@ class VoiceHandler(AsyncStreamHandler):
         """Enable or disable TTS."""
         self.tts_enabled = enabled
         logger.info("TTS %s", "enabled" if enabled else "disabled")
-    
+
+    def set_face_tracking_enabled(self, enabled: bool) -> None:
+        """Enable or disable face tracking (user preference).
+
+        This sets the user's preferred face tracking state, which will be
+        respected even after TTS playback temporarily disables tracking.
+
+        Args:
+            enabled: Whether face tracking should be enabled
+        """
+        self._user_face_tracking_preference = enabled
+        # Also apply it immediately to the camera worker
+        if self.deps.camera_worker and self.deps.camera_worker.head_tracker:
+            self.deps.camera_worker.set_head_tracking_enabled(enabled)
+        logger.info("Face tracking user preference set to %s", "enabled" if enabled else "disabled")
+
     async def shutdown(self) -> None:
         """Shutdown the handler."""
         logger.info("Shutting down Voice Handler...")
