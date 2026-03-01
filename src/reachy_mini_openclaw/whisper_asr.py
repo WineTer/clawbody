@@ -165,7 +165,7 @@ class WhisperASRSession:
         """Transcribe audio to text.
 
         Args:
-            audio: Audio data (16kHz mono)
+            audio: Audio data (any sample rate, will be resampled to 16kHz)
 
         Returns:
             Transcribed text, or empty string if transcription failed
@@ -181,7 +181,20 @@ class WhisperASRSession:
             if audio_float.ndim > 1:
                 audio_float = audio_float.flatten()
 
-            duration = len(audio_float) / self.sample_rate
+            # Resample to 16kHz if needed (Whisper requires 16kHz)
+            from scipy.signal import resample
+            input_sr = 24000  # VoiceHandler uses 24kHz
+            target_sr = 16000  # Whisper requires 16kHz
+
+            if len(audio_float) / input_sr != len(audio_float) / target_sr:
+                # Calculate new number of samples
+                num_samples = int(len(audio_float) * target_sr / input_sr)
+                audio_float = resample(audio_float, num_samples)
+                # resample returns float64, clip and convert back to float32
+                audio_float = np.clip(audio_float, -1.0, 1.0).astype(np.float32)
+                logger.debug(f"Resampled audio: {input_sr}Hz -> {target_sr}Hz")
+
+            duration = len(audio_float) / target_sr
             logger.info(f"🎙️  Whisper transcribing {len(audio_float)} samples ({duration:.2f}s)...")
 
             # Transcribe with progress indication
