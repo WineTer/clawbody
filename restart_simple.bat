@@ -33,4 +33,5 @@ echo.
 echo Web 控制面板将在几秒后可用:
 echo http://localhost:7861
 echo.
-pause
+echo 此窗口将自动关闭，ClawBody 在新窗口中运行...
+timeout /t 2 /nobreak >nul
