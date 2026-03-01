@@ -279,12 +279,6 @@ start_no_vision.bat    # 无视觉模型启动（更快，节省 ~1GB RAM）
 start_vision.bat       # 带本地 SmolVLM2 视觉模型启动
 ```
 
-### Python 版本（跨平台）
-```bash
-# 如需在 Git Bash 中使用，运行 Python 版本：
-python restart_by_port.py
-```
-
 ---
 
 ## 故障排除
@@ -295,18 +289,14 @@ python restart_by_port.py
 netstat -ano | findstr :7861
 netstat -ano | findstr :18789
 
-# 使用端口重启脚本自动处理
-restart_by_port.bat
+# 使用简单重启脚本自动处理
+restart_simple.bat
 ```
 
 ### 多实例冲突
 ```bash
-# 停止所有 ClawBody 进程
-wmic process where "commandline like '%reachy_mini_openclaw%'" get processid
-taskkill /F /PID <进程ID>
-
-# 使用重启脚本
-python restart_by_port.py
+# 使用重启脚本自动处理
+restart_simple.bat
 ```
 
 ### 模型加载失败
