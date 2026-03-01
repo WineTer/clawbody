@@ -6,12 +6,14 @@ A comprehensive web UI for:
 - Manual robot control
 - System monitoring
 - Conversation history
+- System restart
 """
 
 import asyncio
 import json
 import logging
 import os
+import subprocess
 import threading
 from typing import Optional, List, Dict, Any, Tuple
 from dataclasses import dataclass, field
@@ -994,14 +996,26 @@ def launch_web_control(
                 
                 gr.Markdown("""
                 ### 快捷操作
-                
+
                 - 🔄 重置机器人位置
                 - ⏹️ 停止所有动作
+                - 🔄 重启系统
                 """)
-                
+
                 reset_btn = gr.Button("🔄 重置机器人位置")
                 stop_btn = gr.Button("⏹️ 停止所有动作")
                 settings_result = gr.Textbox(label="结果", interactive=False)
+
+                gr.Markdown("---")
+                gr.Markdown("### ⚠️ 系统重启")
+                gr.Markdown("""
+                **重启功能说明：**
+                - 会停止当前运行的 ClawBody 进程
+                - 自动启动新的 ClawBody 实例
+                - Web 控制面板将在几秒后重新可用
+                """)
+                restart_btn = gr.Button("🔄 重启系统", variant="stop", size="lg")
+                restart_result = gr.Textbox(label="重启状态", interactive=False)
                 
                 def reset_robot():
                     if panel.state.robot:
@@ -1030,9 +1044,49 @@ def launch_web_control(
                         except Exception as e:
                             return f"❌ 错误: {e}"
                     return "❌ 机器人未连接"
-                
+
+                def restart_system():
+                    """Restart the ClawBody system."""
+                    import os
+
+                    try:
+                        panel.add_log("⚠️ 正在重启系统...")
+                        panel.add_log("1. 停止当前进程...")
+
+                        # Get the project root directory
+                        project_root = Path(__file__).parent.parent.parent
+                        restart_script = project_root / "restart_simple.bat"
+
+                        if not restart_script.exists():
+                            return f"❌ 找不到重启脚本: {restart_script}"
+
+                        panel.add_log(f"2. 执行重启脚本: {restart_script}")
+
+                        # Start the restart script in a new window
+                        subprocess.Popen(
+                            ['cmd', '/c', str(restart_script)],
+                            cwd=str(project_root),
+                            creationflags=subprocess.CREATE_NEW_CONSOLE
+                        )
+
+                        panel.add_log("3. 新实例正在启动...")
+                        panel.add_log("✅ 当前窗口将在几秒后关闭")
+
+                        # Give time for the message to be sent
+                        import time
+                        time.sleep(2)
+
+                        # Exit the current process
+                        os._exit(0)
+
+                    except Exception as e:
+                        error_msg = f"❌ 重启失败: {e}"
+                        panel.add_log(error_msg)
+                        return error_msg
+
                 reset_btn.click(reset_robot, outputs=[settings_result])
                 stop_btn.click(stop_all, outputs=[settings_result])
+                restart_btn.click(restart_system, outputs=[restart_result])
             
             # === About Tab ===
             with gr.TabItem("❓ 关于"):
