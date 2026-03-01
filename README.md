@@ -229,7 +229,8 @@ cd clawbody
 uv sync
 
 # Install Reachy Mini SDK (from GitHub)
-.venv\Scripts\pip.exe install git+https://github.com/pollen-robotics/reachy_mini.git
+# IMPORTANT: Use uv pip install so uv sync won't remove it
+uv pip install git+https://github.com/pollen-robotics/reachy_mini.git
 
 # Copy environment file
 copy .env.example .env
@@ -251,7 +252,7 @@ restart_simple.bat         - Simple restart (kills process on port 7861)
 ```batch
 # Double-click: install_all.bat
 # Or run manually:
-.venv\Scripts\pip.exe install git+https://github.com/pollen-robotics/reachy_mini.git
+uv pip install git+https://github.com/pollen-robotics/reachy_mini.git
 ```
 
 **If startup fails**:

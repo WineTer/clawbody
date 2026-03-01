@@ -21,7 +21,8 @@ uv sync
 
 # 3. 安装 Reachy Mini SDK（重要！）
 # Reachy Mini SDK 不在 PyPI 上，需要从 GitHub 安装
-.venv\Scripts\pip.exe install git+https://github.com/pollen-robotics/reachy_mini.git
+# 注意：必须使用 uv pip install，否则 uv sync 会卸载它
+uv pip install git+https://github.com/pollen-robotics/reachy_mini.git
 
 # 4. 复制配置文件
 copy .env.example .env
