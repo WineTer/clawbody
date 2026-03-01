@@ -222,22 +222,40 @@ VISION_BACKEND=auto
 
 ## 重启脚本
 
-### 基于端口的重启（推荐）
-```bash
-# Python 版本
-python restart_by_port.py
+> **⚠️ 重要**: 所有 .bat 脚本必须在 **cmd.exe** 或 **Windows 资源管理器** 中运行，不能在 Git Bash 中运行！
 
-# 批处理版本
-restart_by_port.bat
+### 简单重启（推荐）
+```batch
+# 双击在资源管理器中，或在 cmd.exe 中运行：
+restart_simple.bat
+
+# 功能：
+# 1. 查找占用端口 7861 的进程并停止
+# 2. 等待 3 秒确保进程退出
+# 3. 启动新的 ClawBody 实例
 ```
 
-### 基于进程的重启
-```bash
-# Python 版本
-python restart_clawbody.py
+### 依赖检查
+```batch
+# 如果手动启动失败，首先运行此脚本检查依赖：
+check_dependencies.bat
 
-# 批处理版本
-restart_clawbody.bat
+# 将检查：
+# - 虚拟环境是否存在
+# - 所有关键依赖包是否安装
+# - 主模块能否正常导入
+```
+
+### 其他启动脚本
+```batch
+start_no_vision.bat    # 无视觉模型启动（更快，节省 ~1GB RAM）
+start_vision.bat       # 带本地 SmolVLM2 视觉模型启动
+```
+
+### Python 版本（跨平台）
+```bash
+# 如需在 Git Bash 中使用，运行 Python 版本：
+python restart_by_port.py
 ```
 
 ---

@@ -212,6 +212,27 @@ cd clawbody
 /venvs/apps_venv/bin/pip install -e .
 ```
 
+### Windows Users
+
+**Note**: The startup scripts are designed for **cmd.exe**, not Git Bash.
+
+```batch
+# Double-click these scripts in File Explorer:
+
+check_dependencies.bat    - Verify all dependencies are installed
+start_no_vision.bat        - Start without vision model (faster, ~1GB less RAM)
+start_vision.bat           - Start with local SmolVLM2 vision model
+restart_simple.bat         - Simple restart (kills process on port 7861)
+```
+
+**Important**: Always run `.bat` scripts from Windows Explorer or cmd.exe, NOT from Git Bash.
+
+**If startup fails**:
+1. Run `check_dependencies.bat` to verify dependencies
+2. Make sure `.env` file exists (copy from `.env.example`)
+3. Check that no other ClawBody instances are running
+4. Verify OpenClaw gateway is accessible
+
 ## ⚙️ Configuration
 
 1. Copy the example environment file:
