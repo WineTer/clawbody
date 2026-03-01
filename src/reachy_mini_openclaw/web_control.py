@@ -679,19 +679,45 @@ def launch_web_control(
                 def test_face_tracking():
                     """Test face tracking functionality."""
 
-                    panel.add_log("=== 开始人脸追踪测试 ===")
+                    panel.add_log("=== 开始人脸追踪诊断 ===")
 
-                    # Check if camera worker is available
-                    if not (panel.state.voice_handler and panel.state.voice_handler.deps.camera_worker):
-                        return "❌ 摄像头未连接"
+                    # Step 1: Check if voice handler exists
+                    if not panel.state.voice_handler:
+                        return "❌ Voice handler 未初始化\n系统可能正在启动中，请稍后重试"
+
+                    # Step 2: Check if camera worker is available
+                    if not panel.state.voice_handler.deps.camera_worker:
+                        return "❌ 摄像头工作器未连接\n可能原因: ENABLE_CAMERA=false"
 
                     camera_worker = panel.state.voice_handler.deps.camera_worker
+                    panel.add_log("✅ 摄像头工作器已连接")
 
-                    # Check if head tracker is available
+                    # Step 3: Check if head tracker is initialized
                     if not camera_worker.head_tracker:
-                        return "❌ 人脸追踪器未初始化"
+                        panel.add_log("❌ 人脸追踪器未初始化")
+                        panel.add_log("🔍 可能原因:")
+                        panel.add_log("   1. YOLO 依赖未安装 (ultralytics, supervision)")
+                        panel.add_log("   2. 初始化时出现错误")
+                        panel.add_log("   3. ENABLE_FACE_TRACKING=false")
 
-                    # Enable face tracking
+                        # Try to get more info
+                        try:
+                            import ultralytics
+                            panel.add_log("✅ ultralytics 已安装")
+                        except ImportError:
+                            panel.add_log("❌ ultralytics 未安装 - 运行: uv sync")
+
+                        try:
+                            import supervision
+                            panel.add_log("✅ supervision 已安装")
+                        except ImportError:
+                            panel.add_log("❌ supervision 未安装 - 运行: uv sync")
+
+                        return "❌ 人脸追踪器未初始化\n请运行 uv sync 安装依赖"
+
+                    panel.add_log(f"✅ 追踪器类型: {type(camera_worker.head_tracker).__name__}")
+
+                    # Step 4: Enable face tracking
                     camera_worker.set_head_tracking_enabled(True)
                     panel.state.face_tracking_enabled = True
 
@@ -707,7 +733,7 @@ def launch_web_control(
                     is_enabled = camera_worker.is_head_tracking_enabled
                     has_tracker = camera_worker.head_tracker is not None
 
-                    status = f"✅ 测试已启动\n\n追踪状态: {'启用' if is_enabled else '禁用'}\n追踪器类型: {type(camera_worker.head_tracker).__name__ if has_tracker else '无'}"
+                    status = f"✅ 测试成功！\n\n追踪状态: {'启用' if is_enabled else '禁用'}\n追踪器类型: {type(camera_worker.head_tracker).__name__ if has_tracker else '无'}\n\n现在可以测试人脸追踪功能了"
 
                     return status
 
