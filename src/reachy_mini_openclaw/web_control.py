@@ -106,6 +106,7 @@ class AppState:
     is_running: bool = False
     asr_enabled: bool = True
     tts_enabled: bool = True
+    face_tracking_enabled: bool = True
     auto_reply_enabled: bool = True
     current_personality: str = "default"
     conversation_history: List[Dict[str, str]] = field(default_factory=list)
@@ -460,7 +461,7 @@ def launch_web_control(
                             label="状态",
                             interactive=False,
                         )
-                    
+
                     with gr.Column():
                         gr.Markdown("#### 语音合成 (TTS)")
                         tts_toggle = gr.Checkbox(
@@ -470,6 +471,19 @@ def launch_web_control(
                         )
                         tts_status_text = gr.Textbox(
                             value="✅ TTS 已启用",
+                            label="状态",
+                            interactive=False,
+                        )
+
+                    with gr.Column():
+                        gr.Markdown("#### 人脸追踪")
+                        face_tracking_toggle = gr.Checkbox(
+                            value=True,
+                            label="启用人脸追踪",
+                            info="开启后机器人会自动看向人脸",
+                        )
+                        face_tracking_status_text = gr.Textbox(
+                            value="✅ 人脸追踪已启用",
                             label="状态",
                             interactive=False,
                         )
@@ -528,7 +542,8 @@ def launch_web_control(
                     quick_dance = gr.Button("💃 跳个舞", size="sm")
                     quick_look = gr.Button("👀 看看我", size="sm")
                     quick_joke = gr.Button("😄 讲笑话", size="sm")
-                
+                    quick_face_tracking_test = gr.Button("👁️ 测试人脸追踪", size="sm", variant="primary")
+
                 quick_result = gr.Textbox(label="命令结果", interactive=False)
                 
                 def toggle_asr(enabled):
@@ -539,7 +554,7 @@ def launch_web_control(
                     status = "✅ ASR 已启用" if enabled else "⏸️ ASR 已暂停"
                     panel.add_log(f"ASR {'启用' if enabled else '禁用'}")
                     return status
-                
+
                 def toggle_tts(enabled):
                     panel.state.tts_enabled = enabled
                     # Also update the voice handler if available
@@ -548,7 +563,16 @@ def launch_web_control(
                     status = "✅ TTS 已启用" if enabled else "⏸️ TTS 已暂停"
                     panel.add_log(f"TTS {'启用' if enabled else '禁用'}")
                     return status
-                
+
+                def toggle_face_tracking(enabled):
+                    panel.state.face_tracking_enabled = enabled
+                    # Update camera_worker if available
+                    if panel.state.voice_handler and panel.state.voice_handler.deps.camera_worker:
+                        panel.state.voice_handler.deps.camera_worker.set_head_tracking_enabled(enabled)
+                    status = "✅ 人脸追踪已启用" if enabled else "⏸️ 人脸追踪已暂停"
+                    panel.add_log(f"人脸追踪 {'启用' if enabled else '禁用'}")
+                    return status
+
                 def toggle_auto_reply(enabled):
                     panel.state.auto_reply_enabled = enabled
                     panel.add_log(f"自动回复 {'启用' if enabled else '禁用'}")
@@ -649,9 +673,45 @@ def launch_web_control(
                             panel.add_log(f"命令错误: {e}")
                             return f"❌ 发送失败: {e}"
                     return "❌ 语音处理器未连接"
-                
+
+                def test_face_tracking():
+                    """Test face tracking functionality."""
+
+                    panel.add_log("=== 开始人脸追踪测试 ===")
+
+                    # Check if camera worker is available
+                    if not (panel.state.voice_handler and panel.state.voice_handler.deps.camera_worker):
+                        return "❌ 摄像头未连接"
+
+                    camera_worker = panel.state.voice_handler.deps.camera_worker
+
+                    # Check if head tracker is available
+                    if not camera_worker.head_tracker:
+                        return "❌ 人脸追踪器未初始化"
+
+                    # Enable face tracking
+                    camera_worker.set_head_tracking_enabled(True)
+                    panel.state.face_tracking_enabled = True
+
+                    panel.add_log("✅ 人脸追踪已启用")
+                    panel.add_log("📍 机器人将自动追踪人脸")
+                    panel.add_log("📹 测试步骤:")
+                    panel.add_log("   1. 在摄像头前移动")
+                    panel.add_log("   2. 机器人头部应该跟随你移动")
+                    panel.add_log("   3. 移出范围后头部会回归中性位置")
+                    panel.add_log("   4. 再次出现会重新追踪")
+
+                    # Get current tracking status
+                    is_enabled = camera_worker.is_head_tracking_enabled
+                    has_tracker = camera_worker.head_tracker is not None
+
+                    status = f"✅ 测试已启动\n\n追踪状态: {'启用' if is_enabled else '禁用'}\n追踪器类型: {type(camera_worker.head_tracker).__name__ if has_tracker else '无'}"
+
+                    return status
+
                 asr_toggle.change(toggle_asr, inputs=[asr_toggle], outputs=[asr_status_text])
                 tts_toggle.change(toggle_tts, inputs=[tts_toggle], outputs=[tts_status_text])
+                face_tracking_toggle.change(toggle_face_tracking, inputs=[face_tracking_toggle], outputs=[face_tracking_status_text])
                 auto_reply_toggle.change(toggle_auto_reply, inputs=[auto_reply_toggle], outputs=[quick_result])
 
                 apply_voice_btn.click(change_voice_type, inputs=[voice_type_select], outputs=[voice_result])
@@ -666,6 +726,7 @@ def launch_web_control(
                 quick_dance.click(lambda: send_quick_command("跳个舞"), outputs=[quick_result])
                 quick_look.click(lambda: send_quick_command("看看我"), outputs=[quick_result])
                 quick_joke.click(lambda: send_quick_command("讲个笑话"), outputs=[quick_result])
+                quick_face_tracking_test.click(test_face_tracking, outputs=[quick_result])
             
             # === Robot Control Tab ===
             with gr.TabItem("🦾 机器人控制"):
