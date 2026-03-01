@@ -547,6 +547,80 @@ def launch_web_control(
                     quick_face_tracking_test = gr.Button("👁️ 测试人脸追踪", size="sm", variant="primary")
 
                 quick_result = gr.Textbox(label="命令结果", interactive=False)
+
+                gr.Markdown("---")
+                gr.Markdown("### 📊 实时状态监控")
+
+                tracking_status_display = gr.Textbox(
+                    label="人脸追踪状态",
+                    value="点击刷新查看状态",
+                    interactive=False,
+                    lines=8
+                )
+                refresh_tracking_status = gr.Button("🔄 刷新状态", size="sm")
+
+                def get_tracking_status():
+                    """Get detailed face tracking status."""
+                    try:
+                        if not panel.state.voice_handler:
+                            return "❌ Voice handler 未初始化"
+
+                        if not panel.state.voice_handler.deps.camera_worker:
+                            return "❌ 摄像头工作器未连接"
+
+                        camera_worker = panel.state.voice_handler.deps.camera_worker
+
+                        status_lines = []
+                        status_lines.append(f"✅ 摄像头工作器: 已连接")
+
+                        # Check if tracker exists
+                        if camera_worker.head_tracker:
+                            tracker_type = type(camera_worker.head_tracker).__name__
+                            status_lines.append(f"✅ 追踪器类型: {tracker_type}")
+                        else:
+                            status_lines.append("❌ 追踪器: 未初始化")
+                            return "\n".join(status_lines)
+
+                        # Check if tracking is enabled
+                        is_enabled = camera_worker.is_head_tracking_enabled
+                        status_lines.append(f"{'✅' if is_enabled else '❌'} 追踪启用: {'是' if is_enabled else '否'}")
+
+                        # Check if thread is running
+                        if camera_worker._thread and camera_worker._thread.is_alive():
+                            status_lines.append(f"✅ 工作线程: 运行中")
+                        else:
+                            status_lines.append(f"❌ 工作线程: 未运行")
+                            return "\n".join(status_lines)
+
+                        # Check if we have a frame
+                        has_frame = camera_worker.latest_frame is not None
+                        status_lines.append(f"{'✅' if has_frame else '❌'} 摄像头帧: {'有' if has_frame else '无'}")
+
+                        # Get tracking info if available
+                        if has_frame and camera_worker.head_tracker:
+                            frame = camera_worker.latest_frame
+                            status_lines.append(f"📹 帧大小: {frame.shape[1]}x{frame.shape[0]}")
+
+                            # Try to detect a face
+                            try:
+                                detections = camera_worker.head_tracker.detect_faces(frame)
+                                if detections is not None and len(detections) > 0:
+                                    status_lines.append(f"✅ 检测到 {len(detections)} 个人脸")
+                                    for i, det in enumerate(detections[:3]):  # Show first 3
+                                        status_lines.append(f"   人脸{i+1}: {det}")
+                                else:
+                                    status_lines.append("⚠️ 未检测到人脸")
+                            except Exception as e:
+                                status_lines.append(f"❌ 检测错误: {e}")
+
+                        # Get current offsets
+                        offsets = camera_worker.get_face_tracking_offsets()
+                        status_lines.append(f"📍 偏移量: x={offsets[0]:.2f}, y={offsets[1]:.2f}, yaw={offsets[5]:.2f}")
+
+                        return "\n".join(status_lines)
+
+                    except Exception as e:
+                        return f"❌ 错误: {e}"
                 
                 def toggle_asr(enabled):
                     panel.state.asr_enabled = enabled
@@ -755,6 +829,15 @@ def launch_web_control(
                 quick_look.click(lambda: send_quick_command("看看我"), outputs=[quick_result])
                 quick_joke.click(lambda: send_quick_command("讲个笑话"), outputs=[quick_result])
                 quick_face_tracking_test.click(test_face_tracking, outputs=[quick_result])
+                refresh_tracking_status.click(get_tracking_status, outputs=[tracking_status_display])
+
+                # Auto-refresh tracking status every 2 seconds
+                gr.Timer(2).tick(
+                    get_tracking_status,
+                    inputs=[],
+                    outputs=[tracking_status_display],
+                    show_progress="hidden",
+                )
             
             # === Robot Control Tab ===
             with gr.TabItem("🦾 机器人控制"):
