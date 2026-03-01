@@ -612,6 +612,32 @@ def launch_web_control(
                                     status_lines.append("⚠️ 未检测到人脸")
                             except Exception as e:
                                 status_lines.append(f"❌ 检测错误: {e}")
+                        else:
+                            # No frame - provide more diagnostic info
+                            if not has_frame:
+                                status_lines.append("")
+                                status_lines.append("🔍 摄像头诊断:")
+                                status_lines.append("   可能原因:")
+                                status_lines.append("   1. 机器人使用模拟器且摄像头未启动")
+                                status_lines.append("   2. 摄像头初始化失败")
+                                status_lines.append("   3. ENABLE_CAMERA=false")
+
+                                # Check robot connection
+                                try:
+                                    if hasattr(camera_worker.reachy_mini, 'media'):
+                                        status_lines.append("✅ 机器人 media 对象存在")
+                                        # Try to get frame once to see error
+                                        test_frame = camera_worker.reachy_mini.media.get_frame()
+                                        if test_frame is None:
+                                            status_lines.append("❌ get_frame() 返回 None")
+                                            status_lines.append("   💡 建议: 检查模拟器是否正确启动")
+                                        else:
+                                            status_lines.append(f"✅ 测试帧获取成功: {test_frame.shape}")
+                                    else:
+                                        status_lines.append("❌ 机器人没有 media 属性")
+                                        status_lines.append("   💡 建议: 检查机器人连接")
+                                except Exception as e:
+                                    status_lines.append(f"❌ 检查失败: {e}")
 
                         # Get current offsets
                         offsets = camera_worker.get_face_tracking_offsets()
