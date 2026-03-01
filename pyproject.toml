@@ -72,6 +72,11 @@ dependencies = [
     # ASR - Volcengine (alternative to OpenAI Whisper)
     "volcengine>=1.0.0",
 
+    # ASR - Local Whisper (Faster Whisper)
+    "faster-whisper>=1.0.0",
+
+    # Audio conversion for TTS
+
     # Audio conversion for TTS
     "pydub>=0.25.0",
 

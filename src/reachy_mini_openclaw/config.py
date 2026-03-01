@@ -46,6 +46,14 @@ class Config:
     # TTS Provider Selection (volcengine or edge)
     TTS_PROVIDER: str = field(default_factory=lambda: os.getenv("TTS_PROVIDER", "volcengine"))
 
+    # ASR Provider Selection (volcengine, whisper, or openai)
+    ASR_PROVIDER: str = field(default_factory=lambda: os.getenv("ASR_PROVIDER", "volcengine"))
+
+    # Local Whisper ASR Configuration
+    WHISPER_MODEL: str = field(default_factory=lambda: os.getenv("WHISPER_MODEL", "base"))
+    WHISPER_DEVICE: str = field(default_factory=lambda: os.getenv("WHISPER_DEVICE", "cuda"))  # cuda, cpu, or auto
+    WHISPER_COMPUTE_TYPE: str = field(default_factory=lambda: os.getenv("WHISPER_COMPUTE_TYPE", "float16"))  # float16, int8, etc.
+
     # OpenClaw Gateway Configuration
     OPENCLAW_GATEWAY_URL: str = field(default_factory=lambda: os.getenv("OPENCLAW_GATEWAY_URL", "ws://localhost:18789"))
     OPENCLAW_TOKEN: Optional[str] = field(default_factory=lambda: os.getenv("OPENCLAW_TOKEN"))

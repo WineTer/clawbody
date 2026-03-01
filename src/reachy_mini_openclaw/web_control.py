@@ -1107,10 +1107,18 @@ def launch_web_control(
                 llm_provider = config.LLM_PROVIDER
                 if llm_provider == "volcengine":
                     model_info = f"{config.VOLCENGINE_MODEL}"
-                    asr_info = "火山引擎流式 ASR"
                 else:
                     model_info = f"{config.OPENAI_MODEL}"
-                    asr_info = "OpenAI Whisper"
+
+                # ASR provider info
+                asr_provider = config.ASR_PROVIDER
+                if asr_provider == "whisper":
+                    asr_info = f"Whisper ASR ({config.WHISPER_MODEL}, 本地)"
+                else:
+                    if config.VOLCENGINE_ASR_APP_ID and config.VOLCENGINE_ASR_ACCESS_KEY:
+                        asr_info = "火山引擎流式 ASR"
+                    else:
+                        asr_info = "Whisper ASR (火山引擎未配置)"
 
                 # TTS provider info
                 tts_provider = config.TTS_PROVIDER
@@ -1129,9 +1137,10 @@ def launch_web_control(
                 |------|-----|
                 | **LLM 提供商** | {llm_provider} |
                 | **模型** | {model_info} |
+                | **ASR 提供商** | {asr_provider} |
                 | **语音识别** | {asr_info} |
-                | **语音合成** | {tts_info} |
                 | **TTS 提供商** | {tts_provider} |
+                | **语音合成** | {tts_info} |
                 | **人脸追踪** | {'启用' if config.ENABLE_FACE_TRACKING else '禁用'} |
 
                 ---
@@ -1172,6 +1181,30 @@ def launch_web_control(
                 )
                 tts_provider_btn = gr.Button("🔄 切换 TTS", variant="primary")
                 tts_provider_result = gr.Textbox(label="切换结果", interactive=False, lines=2)
+
+                gr.Markdown("---")
+                gr.Markdown("### 🎤 ASR 提供商切换")
+                gr.Markdown("""
+                **火山引擎 ASR:**
+                - ✅ 流式识别，响应快
+                - ✅ 中文识别准确
+                - ❌ 需要 API 凭证
+
+                **Whisper ASR (本地):**
+                - ✅ 完全免费
+                - ✅ 无需 API 密钥
+                - ✅ 隐私保护（本地处理）
+                - ❌ 首次加载较慢 (~3-5秒)
+                - ❌ 需要 GPU 加速（推荐）
+                """)
+                asr_provider_select = gr.Dropdown(
+                    choices=["volcengine", "whisper"],
+                    value=config.ASR_PROVIDER,
+                    label="选择 ASR 提供商",
+                    info="volcengine = 火山引擎（流式）| whisper = 本地 Whisper（免费）"
+                )
+                asr_provider_btn = gr.Button("🔄 切换 ASR", variant="primary")
+                asr_provider_result = gr.Textbox(label="切换结果", interactive=False, lines=2)
 
                 gr.Markdown("---")
                 gr.Markdown("### ⚠️ 系统重启")
@@ -1279,12 +1312,45 @@ def launch_web_control(
                         panel.add_log(error_msg)
                         return error_msg
 
+                def switch_asr_provider(provider: str) -> str:
+                    """Switch ASR provider."""
+                    if panel.state.voice_handler is None:
+                        return "❌ Voice Handler 未初始化"
+
+                    try:
+                        import asyncio
+                        # Create a new event loop if needed
+                        try:
+                            loop = asyncio.get_event_loop()
+                            if loop.is_closed():
+                                raise RuntimeError("Loop is closed")
+                        except RuntimeError:
+                            loop = asyncio.new_event_loop()
+                            asyncio.set_event_loop(loop)
+
+                        # Run the async switch function
+                        _, message = loop.run_until_complete(
+                            panel.state.voice_handler.switch_asr_provider(provider)
+                        )
+
+                        panel.add_log(f"ASR 切换: {message}")
+                        return message
+                    except Exception as e:
+                        error_msg = f"❌ ASR 切换失败: {e}"
+                        panel.add_log(error_msg)
+                        return error_msg
+
                 reset_btn.click(reset_robot, outputs=[settings_result])
                 stop_btn.click(stop_all, outputs=[settings_result])
                 tts_provider_btn.click(
                     switch_tts_provider,
                     inputs=[tts_provider_select],
                     outputs=[tts_provider_result]
+                )
+                asr_provider_btn.click(
+                    switch_asr_provider,
+                    inputs=[asr_provider_select],
+                    outputs=[asr_provider_result]
                 )
                 restart_btn.click(restart_system, outputs=[restart_result])
             

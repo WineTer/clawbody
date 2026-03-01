@@ -26,6 +26,7 @@ from scipy.signal import resample
 from reachy_mini_openclaw.config import config
 from reachy_mini_openclaw.tools.core_tools import ToolDependencies, get_tool_specs, dispatch_tool_call
 from reachy_mini_openclaw.volcengine_asr import VolcengineASRSession
+from reachy_mini_openclaw.whisper_asr import WhisperASRSession
 from reachy_mini_openclaw.tts.adapter import VolcengineTTSAdapter
 from reachy_mini_openclaw.emotion.emotions import Emotion
 
@@ -399,8 +400,9 @@ class VoiceHandler(AsyncStreamHandler):
         # LLM client
         self._llm: Optional[VolcengineLLM] = None
         
-        # ASR client (火山引擎流式语音识别)
-        self._asr: Optional[VolcengineASRSession] = None
+        # ASR client (支持 Volcengine、Whisper、OpenAI)
+        self._asr: Optional[VolcengineASRSession | WhisperASRSession] = None
+        self._asr_provider: str = "volcengine"  # Track current ASR provider
         
         # TTS client - prefer Volcengine TTS with emotion, fall back to EdgeTTS
         self._tts: Optional[VolcengineTTSAdapter | EdgeTTS | OpenAITTS] = None
@@ -438,13 +440,39 @@ class VoiceHandler(AsyncStreamHandler):
         else:
             raise ValueError(f"Unsupported LLM provider: {config.LLM_PROVIDER}")
         
-        # Initialize ASR (火山引擎流式语音识别)
-        if config.VOLCENGINE_ASR_APP_ID and config.VOLCENGINE_ASR_ACCESS_KEY:
-            self._asr = VolcengineASRSession()
-            logger.info("Using Volcengine ASR for speech recognition")
-        else:
-            logger.warning("Volcengine ASR credentials not configured - ASR disabled")
-            logger.warning("Set VOLCENGINE_ASR_APP_ID and VOLCENGINE_ASR_ACCESS_KEY in .env")
+        # Initialize ASR based on provider selection
+        asr_provider = config.ASR_PROVIDER
+        self._asr_provider = asr_provider
+        asr_initialized = False
+
+        if asr_provider == "whisper":
+            # Local Whisper ASR (Faster Whisper)
+            try:
+                self._asr = WhisperASRSession(
+                    model_size=config.WHISPER_MODEL,
+                    device=config.WHISPER_DEVICE,
+                    compute_type=config.WHISPER_COMPUTE_TYPE,
+                )
+                logger.info(f"Using local Whisper ASR ({config.WHISPER_MODEL}) on {config.WHISPER_DEVICE}")
+                asr_initialized = True
+            except Exception as e:
+                logger.warning(f"Whisper ASR initialization failed: {e}")
+                logger.info("Falling back to Volcengine ASR...")
+                asr_provider = "volcengine"
+
+        if asr_provider == "volcengine":
+            # Volcengine ASR (火山引擎流式语音识别)
+            if config.VOLCENGINE_ASR_APP_ID and config.VOLCENGINE_ASR_ACCESS_KEY:
+                self._asr = VolcengineASRSession()
+                logger.info("Using Volcengine ASR for speech recognition")
+                self._asr_provider = "volcengine"
+                asr_initialized = True
+            else:
+                logger.warning("Volcengine ASR credentials not configured")
+                logger.warning("Set VOLCENGINE_ASR_APP_ID and VOLCENGINE_ASR_ACCESS_KEY in .env")
+
+        if not asr_initialized:
+            logger.warning("No ASR available - speech recognition disabled")
         
         # Initialize TTS - try Volcengine TTS first (best quality + emotion)
         # Fall back to EdgeTTS (free), then OpenAI TTS
@@ -953,6 +981,97 @@ class VoiceHandler(AsyncStreamHandler):
 
         tts_name = "火山引擎 TTS" if provider == "volcengine" else "Edge TTS"
         return True, f"✅ 已切换到 {tts_name}"
+
+    async def switch_asr_provider(self, provider: str) -> Tuple[bool, str]:
+        """Switch ASR provider between 'volcengine' and 'whisper'.
+
+        Args:
+            provider: ASR provider to switch to ('volcengine' or 'whisper')
+
+        Returns:
+            Tuple of (success, message)
+        """
+        if provider not in ("volcengine", "whisper"):
+            return False, f"❌ 无效的 ASR 提供商: {provider}"
+
+        if provider == self._asr_provider:
+            return True, f"ℹ️ 已经是 {provider} ASR"
+
+        logger.info(f"Switching ASR provider to: {provider}")
+
+        # Initialize new ASR provider
+        new_asr = None
+        if provider == "whisper":
+            try:
+                new_asr = WhisperASRSession(
+                    model_size=config.WHISPER_MODEL,
+                    device=config.WHISPER_DEVICE,
+                    compute_type=config.WHISPER_COMPUTE_TYPE,
+                )
+                logger.info(f"Initialized Whisper ASR ({config.WHISPER_MODEL}) on {config.WHISPER_DEVICE}")
+            except Exception as e:
+                logger.error(f"Whisper ASR initialization failed: {e}")
+                return False, f"❌ Whisper ASR 初始化失败: {e}"
+
+        elif provider == "volcengine":
+            if config.VOLCENGINE_ASR_APP_ID and config.VOLCENGINE_ASR_ACCESS_KEY:
+                try:
+                    new_asr = VolcengineASRSession()
+                    logger.info("Initialized Volcengine ASR")
+                except Exception as e:
+                    logger.error(f"Volcengine ASR initialization failed: {e}")
+                    return False, f"❌ 火山引擎 ASR 初始化失败: {e}"
+            else:
+                return False, "❌ 火山引擎 ASR 凭证未配置，请在 .env 中设置 VOLCENGINE_ASR_APP_ID 和 VOLCENGINE_ASR_ACCESS_KEY"
+
+        if new_asr is None:
+            return False, f"❌ ASR 提供商 {provider} 初始化失败"
+
+        # Switch to new ASR
+        self._asr = new_asr
+        self._asr_provider = provider
+
+        # Update config and .env file
+        import os
+        from pathlib import Path
+        config.ASR_PROVIDER = provider
+        os.environ["ASR_PROVIDER"] = provider
+
+        # Update .env file
+        project_root = Path(__file__).parent.parent.parent
+        env_file = project_root / ".env"
+        if env_file.exists():
+            try:
+                with open(env_file, 'r', encoding='utf-8') as f:
+                    lines = f.readlines()
+
+                # Update or add ASR_PROVIDER line
+                updated = False
+                for i, line in enumerate(lines):
+                    if line.startswith("ASR_PROVIDER="):
+                        lines[i] = f"ASR_PROVIDER={provider}\n"
+                        updated = True
+                        break
+
+                if not updated:
+                    # Add ASR_PROVIDER after LLM_PROVIDER line
+                    for i, line in enumerate(lines):
+                        if line.startswith("LLM_PROVIDER="):
+                            lines.insert(i + 1, f"ASR_PROVIDER={provider}\n")
+                            break
+                    else:
+                        # Add to end
+                        lines.append(f"\nASR_PROVIDER={provider}\n")
+
+                with open(env_file, 'w', encoding='utf-8') as f:
+                    f.writelines(lines)
+
+                logger.info(f"Updated .env file with ASR_PROVIDER={provider}")
+            except Exception as e:
+                logger.warning(f"Failed to update .env file: {e}")
+
+        asr_name = "火山引擎 ASR" if provider == "volcengine" else f"Whisper ASR ({config.WHISPER_MODEL})"
+        return True, f"✅ 已切换到 {asr_name}"
 
     async def shutdown(self) -> None:
         """Shutdown the handler."""
