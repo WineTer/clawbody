@@ -69,6 +69,9 @@ dependencies = [
     # TTS - Edge TTS (free, no API key needed)
     "edge-tts>=6.1.0",
 
+    # ASR - Volcengine (alternative to OpenAI Whisper)
+    "volcengine>=1.0.0",
+
     # Audio conversion for TTS
     "pydub>=0.25.0",
 ]

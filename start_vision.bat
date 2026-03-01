@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 echo Starting ClawBody WITH Vision Model...
 cd /d C:\Users\Administrator\clawbody
 

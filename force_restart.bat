@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 echo.
 echo ========================================
 echo ClawBody 强制重启
