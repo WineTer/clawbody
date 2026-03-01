@@ -217,13 +217,18 @@ cd clawbody
 **Note**: The startup scripts are designed for **cmd.exe**, not Git Bash.
 
 ```batch
-# First-time setup:
+# First-time setup - OPTION 1: One-click install (RECOMMENDED)
+# Just double-click: install_all.bat
+# This will install everything automatically!
+
+# OPTION 2: Manual setup
 git clone https://github.com/WineTer/clawbody.git
 cd clawbody
+
+# Install PyPI dependencies
 uv sync
 
-# IMPORTANT: Install Reachy Mini SDK separately
-# (Not available on PyPI, must install from GitHub)
+# Install Reachy Mini SDK (from GitHub)
 .venv\Scripts\pip.exe install git+https://github.com/pollen-robotics/reachy_mini.git
 
 # Copy environment file
@@ -231,9 +236,10 @@ copy .env.example .env
 # Edit .env with your API keys
 notepad .env
 
-# Double-click these scripts in File Explorer:
+# Available scripts (double-click in File Explorer):
 
-check_dependencies.bat    - Verify all dependencies are installed
+install_all.bat            - One-click install all dependencies (RECOMMENDED)
+check_dependencies.bat     - Verify all dependencies are installed
 start_no_vision.bat        - Start without vision model (faster, ~1GB less RAM)
 start_vision.bat           - Start with local SmolVLM2 vision model
 restart_simple.bat         - Simple restart (kills process on port 7861)
@@ -243,14 +249,17 @@ restart_simple.bat         - Simple restart (kills process on port 7861)
 
 **If startup fails with "ModuleNotFoundError: No module named 'reachy_mini'"**:
 ```batch
+# Double-click: install_all.bat
+# Or run manually:
 .venv\Scripts\pip.exe install git+https://github.com/pollen-robotics/reachy_mini.git
 ```
 
 **If startup fails**:
-1. Run `check_dependencies.bat` to verify dependencies
-2. Make sure `.env` file exists (copy from `.env.example`)
-3. Check that no other ClawBody instances are running
-4. Verify OpenClaw gateway is accessible
+1. Run `install_all.bat` to install all dependencies
+2. Run `check_dependencies.bat` to verify installation
+3. Make sure `.env` file exists (copy from `.env.example`)
+4. Check that no other ClawBody instances are running
+5. Verify OpenClaw gateway is accessible
 
 ## ⚙️ Configuration
 

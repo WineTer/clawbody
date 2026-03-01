@@ -4,6 +4,13 @@
 
 ### 首次安装
 
+**方式1: 一键安装（推荐）**
+```batch
+# 双击运行: install_all.bat
+# 自动安装所有依赖
+```
+
+**方式2: 手动安装**
 ```bash
 # 1. 克隆项目（如果还没有）
 git clone https://github.com/WineTer/clawbody.git
