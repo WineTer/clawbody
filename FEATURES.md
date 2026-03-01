@@ -171,11 +171,87 @@ Web UI 地址: **http://localhost:7861**
 
 ### emotion - 表情动作
 
-使用 `pollen-robotics/reachy-mini-emotions-library` 预录制表情库:
+使用 `pollen-robotics/reachy-mini-emotions-library` 预录制表情库（81个专业表情）:
 
 ```json
-{"emotion_name": "happy|sad|surprised|curious|thinking|confused|excited"}
+{"emotion_name": "cheerful1|laughing1|thoughtful1|confused1|surprised1|yes1|no1|sad1|tired1|..."}
 ```
+
+**表情库状态**: ✅ 已加载 | **可用表情**: 81个
+
+#### 常用表情分类
+
+**积极情绪:**
+- `cheerful1` - 欢快（听到好消息）
+- `enthusiastic1/2` - 热情/兴奋
+- `laughing1/2` - 大笑/轻笑
+- `proud1/2/3` - 骄傲/满意/庆祝
+- `success1/2` - 成功手势/庆祝
+
+**专注与倾听:**
+- `attentive1/2` - 专注倾听
+- `understanding1/2` - 点头理解/同意
+
+**好奇与思考:**
+- `curious1` - 环顾四周
+- `thoughtful1/2` - 向上思考/寻找灵感
+- `inquiring1/2/3` - 深入询问/轻微询问/快速提问
+
+**惊讶与困惑:**
+- `surprised1/2` - 惊讶/抬头看天
+- `amazed1` - 惊讶发现
+- `confused1` - 困惑
+- `lost1` - 迷茫
+
+**肯定与否定:**
+- `yes1` - 点头确认
+- `yes_sad1` - 忧伤的"是"
+- `no1` - 坚决的"不"
+- `no_excited1` - 活泼的"不"
+
+**消极情绪:**
+- `sad1/2` - 悲伤/深度悲伤
+- `boredom1/2` - 无聊/打瞌睡
+- `tired1` - 疲劳打哈欠
+- `exhausted1` - 精疲力竭
+- `lonely1` - 孤独
+
+**恐惧与焦虑:**
+- `fear1` - 恐惧
+- `scared1` - 发抖
+- `anxiety1` - 焦虑环顾
+- `impatient1/2` - 不耐烦
+
+**社交互动:**
+- `welcoming1/2` - 欢迎/友好欢迎
+- `come1` - 示意靠近
+- `go_away1` - 走开
+- `loving1` - 友好
+
+**特殊场景:**
+- `sleep1` - 入睡（无聊时很有趣）
+- `dying1` - 模拟死亡（电量低时搞笑）
+- `electric1` - 电流冲击（插电时）
+- `reprimand1/2/3` - 训斥（不同程度的生气）
+
+#### 使用方式
+
+**通过 Web 控制面板:**
+```
+emotion(emotion_name="cheerful1")
+```
+
+**AI 自动调用:**
+表情已注册为工具，AI 会根据对话内容自动选择合适的表情。
+
+#### 安装舞蹈库（可选）
+
+如需使用专业舞蹈动作：
+```bash
+.venv\Scripts\pip.exe install reachy-mini-dances-library
+```
+
+安装后可用19种舞蹈：simple_nod, head_tilt_roll, side_to_side_sway, dizzy_spin, stumble_and_recover, interwoven_spirals, sharp_side_tilt, side_peekaboo, yeah_nod, uh_huh_tilt, neck_recoil, chin_lead, groovy_sway_and_roll, chicken_peck, side_glance_flick, polyrhythm_combo, grid_snap, pendulum_swing, jackson_square
 
 如果表情库不可用，自动回退到简单头部动作序列。
 

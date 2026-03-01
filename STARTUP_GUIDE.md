@@ -128,6 +128,89 @@ set VISION_BACKEND=auto
 
 ---
 
+## 视觉系统配置
+
+ClawBody 支持多种视觉后端，可根据需求选择本地模型或在线 API。
+
+### 视觉后端对比
+
+| 后端 | 优点 | 缺点 | 费用 |
+|------|------|------|------|
+| **本地 SmolVLM2** | 免费、快速、隐私保护 | 需要 GPU、理解能力稍弱 | 免费 |
+| **OpenAI Vision** | 最佳理解能力、稳定可靠 | 需付费、上传图片 | ~$0.01-0.03/图 |
+| **Claude Vision** | 优秀的图像理解 | 需付费、需要网络 | ~$0.02/图 |
+| **Gemini Vision** | 快速、免费额度大 | 国内可能需要代理 | 低成本 |
+| **自动模式** | 智能回退、高可用 | 配置较复杂 | 取决于后端 |
+
+### 本地 SmolVLM2 配置（推荐）
+
+**模型选项：**
+- `SmolVLM2-256M` - 最快，~500MB 显存
+- `SmolVLM2-500M` - 平衡，~1GB 显存（推荐）
+- `SmolVLM2-1.5B` - 较好质量，~3GB 显存
+- `SmolVLM2-2.2B` - 最佳质量，~5GB 显存
+
+**配置示例：**
+```env
+ENABLE_LOCAL_VISION=true
+LOCAL_VISION_MODEL=HuggingFaceTB/SmolVLM2-500M-Video-Instruct
+VISION_DEVICE=cuda
+VISION_BACKEND=local
+```
+
+### 在线 API 配置
+
+**OpenAI Vision:**
+```env
+OPENAI_API_KEY=sk-your-key
+VISION_BACKEND=openai
+OPENAI_VISION_MODEL=gpt-4o-mini
+```
+
+**Claude Vision:**
+```env
+ANTHROPIC_API_KEY=sk-ant-your-key
+VISION_BACKEND=claude
+CLAUDE_VISION_MODEL=claude-3-5-sonnet-20241022
+```
+
+**Gemini Vision:**
+```env
+GEMINI_API_KEY=your-gemini-key
+VISION_BACKEND=gemini
+GEMINI_VISION_MODEL=gemini-2.0-flash-exp
+```
+
+### 使用场景推荐
+
+**场景 1: 离线/隐私优先**
+```env
+ENABLE_LOCAL_VISION=true
+VISION_BACKEND=local
+```
+
+**场景 2: 最佳质量**
+```env
+OPENAI_API_KEY=sk-your-key
+VISION_BACKEND=openai
+OPENAI_VISION_MODEL=gpt-4o
+```
+
+**场景 3: 快速 + 备用**
+```env
+ENABLE_LOCAL_VISION=true
+OPENAI_API_KEY=sk-your-key
+VISION_BACKEND=auto
+```
+
+### API Key 获取
+
+- **OpenAI**: https://platform.openai.com/api-keys
+- **Claude**: https://console.anthropic.com/
+- **Gemini**: https://ai.google.dev/
+
+---
+
 ## 端口说明
 
 | 端口 | 服务 | 说明 |
