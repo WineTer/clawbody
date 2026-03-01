@@ -23,21 +23,41 @@ echo.
 echo [2/3] 安装 reachy_mini SDK (从 GitHub)...
 echo 这可能需要几分钟，请耐心等待...
 echo.
-.venv\Scripts\pip.exe install git+https://github.com/pollen-robotics/reachy_mini.git
-if errorlevel 1 (
+
+REM 尝试方法1: 使用浅克隆（更快更稳定）
+echo 尝试方法1: 浅克隆安装...
+.venv\Scripts\pip.exe install git+https://github.com/pollen-robotics/reachy_mini.git@main --config-settings global.depth=1
+if not errorlevel 1 (
     echo.
-    echo [ERROR] reachy_mini 安装失败！
-    echo.
-    echo 请确保:
-    echo 1. 已安装 Git: https://git-scm.com/download/win
-    echo 2. 网络连接正常
-    echo 3. 可以访问 GitHub
-    echo.
-    pause
-    exit /b 1
+    echo [OK] reachy_mini 已安装
+    goto :continue
 )
+
 echo.
-echo [OK] reachy_mini 已安装
+echo 方法1失败，尝试方法2: 标准克隆...
+.venv\Scripts\pip.exe install git+https://github.com/pollen-robotics/reachy_mini.git
+if not errorlevel 1 (
+    echo.
+    echo [OK] reachy_mini 已安装
+    goto :continue
+)
+
+echo.
+echo [ERROR] reachy_mini 安装失败！
+echo.
+echo 可能的原因:
+echo 1. GitHub 临时不可用 (HTTP 502) - 请稍后重试
+echo 2. 网络连接问题
+echo 3. Git 未安装或不在 PATH 中
+echo.
+echo 解决方法:
+echo 1. 稍后双击此脚本重试
+echo 2. 或手动安装: .venv\Scripts\pip.exe install git+https://github.com/pollen-robotics/reachy_mini.git
+echo.
+pause
+exit /b 1
+
+:continue
 echo.
 
 echo [3/3] 创建配置文件...
