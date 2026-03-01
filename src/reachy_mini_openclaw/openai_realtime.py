@@ -172,13 +172,25 @@ OpenClaw has access to many capabilities you don't have directly.""",
         return tools
         
     async def start_up(self) -> None:
-        """Start the handler and connect to OpenAI."""
-        api_key = config.OPENAI_API_KEY
-        if not api_key:
-            logger.error("OPENAI_API_KEY not configured")
-            raise ValueError("OPENAI_API_KEY required")
-            
-        self.client = AsyncOpenAI(api_key=api_key)
+        """Start the handler and connect to LLM provider."""
+        # Select provider based on configuration
+        if config.LLM_PROVIDER == "volcengine":
+            api_key = config.VOLCENGINE_API_KEY
+            if not api_key:
+                logger.error("VOLCENGINE_API_KEY not configured")
+                raise ValueError("VOLCENGINE_API_KEY required")
+            self.client = AsyncOpenAI(
+                api_key=api_key,
+                base_url=config.VOLCENGINE_BASE_URL,
+            )
+            logger.info("Using Volcengine LLM provider with model: %s", config.VOLCENGINE_MODEL)
+        else:
+            api_key = config.OPENAI_API_KEY
+            if not api_key:
+                logger.error("OPENAI_API_KEY not configured")
+                raise ValueError("OPENAI_API_KEY required")
+            self.client = AsyncOpenAI(api_key=api_key)
+            logger.info("Using OpenAI LLM provider with model: %s", config.OPENAI_MODEL)
         self.start_time = asyncio.get_event_loop().time()
         self.last_activity_time = self.start_time
         
@@ -205,8 +217,13 @@ OpenClaw has access to many capabilities you don't have directly.""",
                     
     async def _run_session(self) -> None:
         """Run a single OpenAI Realtime session."""
-        model = config.OPENAI_MODEL
-        logger.info("Connecting to OpenAI Realtime API with model: %s", model)
+        # Select model based on provider
+        if config.LLM_PROVIDER == "volcengine":
+            model = config.VOLCENGINE_MODEL
+            logger.info("Connecting with Volcengine provider using model: %s", model)
+        else:
+            model = config.OPENAI_MODEL
+            logger.info("Connecting to OpenAI Realtime API with model: %s", model)
         
         # Fetch OpenClaw agent context (personality, memories, user info)
         system_instructions = await self._build_system_instructions()

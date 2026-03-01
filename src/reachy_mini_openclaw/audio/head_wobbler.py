@@ -3,221 +3,229 @@
 This module analyzes audio output in real-time and generates subtle head
 movements that make the robot appear more expressive and alive while speaking.
 
-The wobble is generated based on:
-- Audio amplitude (volume) -> vertical movement
-- Frequency content -> horizontal sway
-- Speech rhythm -> timing of movements
+The wobble is generated based on professional speech analysis:
+- Voice Activity Detection (VAD) to detect speech vs silence
+- Envelope following with attack/release smoothing
+- Multi-axis oscillators (pitch, yaw, roll, x, y, z) at different frequencies
+- Loudness-based amplitude modulation
 
 Design:
 - Runs in a separate thread to avoid blocking the main audio pipeline
-- Uses a circular buffer for smooth interpolation
+- Uses 50ms hops for real-time processing
+- 200ms movement latency for natural feel
+- Generation-based queue cleanup for seamless resets
 - Generates offsets that are added to the primary pose by MovementManager
+
+Based on the speech animation system from:
+- pollen-robotics/reachy_mini_conversation_app
 """
 
+import time
+import queue
 import base64
 import logging
 import threading
-import time
-from collections import deque
-from typing import Callable, Optional, Tuple
+from typing import Tuple
+from collections.abc import Callable
 
 import numpy as np
 from numpy.typing import NDArray
 
-logger = logging.getLogger(__name__)
+from reachy_mini_openclaw.audio.speech_tapper import HOP_MS, SwayRollRT
 
-# Type alias for speech offsets: (x, y, z, roll, pitch, yaw)
-SpeechOffsets = Tuple[float, float, float, float, float, float]
+
+SAMPLE_RATE = 24000
+MOVEMENT_LATENCY_S = 0.2  # seconds between audio and robot movement
+logger = logging.getLogger(__name__)
 
 
 class HeadWobbler:
-    """Generate audio-driven head movements for expressive speech.
-    
-    The wobbler analyzes incoming audio and produces subtle head movements
-    that are synchronized with speech patterns, making the robot appear
-    more natural and engaged during conversation.
-    
+    """Converts audio deltas (base64) into head movement offsets.
+
+    This class processes incoming audio chunks in real-time and generates
+    smooth head movement offsets synchronized to speech patterns.
+
+    The wobbler uses a professional speech analysis algorithm that includes:
+    - VAD (Voice Activity Detection) with hysteresis
+    - Envelope following with attack/release smoothing
+    - 6-DOF sway oscillators at different frequencies
+    - Automatic decay when speech stops
+
     Example:
         def apply_offsets(offsets):
             movement_manager.set_speech_offsets(offsets)
-        
+
         wobbler = HeadWobbler(set_speech_offsets=apply_offsets)
         wobbler.start()
-        
+
         # Feed audio as it's played
         wobbler.feed(base64_audio_chunk)
-        
+
+        wobbler.reset()  # Call when speech ends
         wobbler.stop()
     """
-    
-    def __init__(
-        self,
-        set_speech_offsets: Callable[[SpeechOffsets], None],
-        sample_rate: int = 24000,
-        update_rate: float = 30.0,  # Hz
-    ):
+
+    def __init__(self, set_speech_offsets: Callable[[Tuple[float, float, float, float, float, float]], None]) -> None:
         """Initialize the head wobbler.
-        
+
         Args:
-            set_speech_offsets: Callback to apply offsets to the movement system
-            sample_rate: Expected audio sample rate (Hz)
-            update_rate: How often to update offsets (Hz)
+            set_speech_offsets: Callback to apply offsets to the movement system.
+                              Receives tuple of (x, y, z, roll, pitch, yaw) in
+                              meters and radians (world frame).
         """
-        self.set_speech_offsets = set_speech_offsets
-        self.sample_rate = sample_rate
-        self.update_period = 1.0 / update_rate
-        
-        # Audio analysis parameters
-        self.amplitude_scale = 0.008  # Max displacement in meters
-        self.roll_scale = 0.15  # Max roll in radians
-        self.pitch_scale = 0.08  # Max pitch in radians
-        self.smoothing = 0.3  # Smoothing factor (0-1)
-        
-        # State
-        self._audio_buffer: deque[NDArray[np.float32]] = deque(maxlen=10)
-        self._buffer_lock = threading.Lock()
-        self._current_amplitude = 0.0
-        self._current_offsets: SpeechOffsets = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-        
-        # Thread control
+        self._apply_offsets = set_speech_offsets
+        self._base_ts: float | None = None
+        self._hops_done: int = 0
+
+        self.audio_queue: "queue.Queue[Tuple[int, int, NDArray[np.int16]]]" = queue.Queue()
+        self.sway = SwayRollRT()
+
+        # Synchronization primitives
+        self._state_lock = threading.Lock()
+        self._sway_lock = threading.Lock()
+        self._generation = 0
+
         self._stop_event = threading.Event()
-        self._thread: Optional[threading.Thread] = None
-        self._last_feed_time = 0.0
-        self._is_speaking = False
-        
-        # Decay parameters for smooth return to neutral
-        self._decay_rate = 3.0  # How fast to decay when not speaking
-        self._speech_timeout = 0.3  # Seconds of silence before decay starts
-        
+        self._thread: threading.Thread | None = None
+
+    def feed(self, delta_b64: str) -> None:
+        """Thread-safe: push audio into the consumer queue.
+
+        Args:
+            delta_b64: Base64-encoded PCM audio (int16, 24kHz mono)
+        """
+        buf = np.frombuffer(base64.b64decode(delta_b64), dtype=np.int16).reshape(1, -1)
+        with self._state_lock:
+            generation = self._generation
+        self.audio_queue.put((generation, SAMPLE_RATE, buf))
+
     def start(self) -> None:
-        """Start the wobbler thread."""
-        if self._thread is not None and self._thread.is_alive():
-            logger.warning("HeadWobbler already running")
-            return
-            
+        """Start the head wobbler loop in a thread."""
         self._stop_event.clear()
-        self._thread = threading.Thread(target=self._run_loop, daemon=True)
+        self._thread = threading.Thread(target=self.working_loop, daemon=True)
         self._thread.start()
-        logger.debug("HeadWobbler started")
-        
+        logger.debug("Head wobbler started")
+
     def stop(self) -> None:
-        """Stop the wobbler thread."""
+        """Stop the head wobbler loop."""
         self._stop_event.set()
         if self._thread is not None:
-            self._thread.join(timeout=1.0)
-            self._thread = None
-        
-        # Reset to neutral
-        self.set_speech_offsets((0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
-        logger.debug("HeadWobbler stopped")
-        
-    def reset(self) -> None:
-        """Reset the wobbler state (call when speech ends or is interrupted)."""
-        with self._buffer_lock:
-            self._audio_buffer.clear()
-        self._current_amplitude = 0.0
-        self._is_speaking = False
-        self.set_speech_offsets((0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
-        logger.debug("HeadWobbler reset")
-        
-    def feed(self, audio_b64: str) -> None:
-        """Feed audio data to the wobbler.
-        
-        Args:
-            audio_b64: Base64-encoded PCM audio (int16)
-        """
-        try:
-            audio_bytes = base64.b64decode(audio_b64)
-            audio_int16 = np.frombuffer(audio_bytes, dtype=np.int16)
-            audio_float = audio_int16.astype(np.float32) / 32768.0
-            
-            with self._buffer_lock:
-                self._audio_buffer.append(audio_float)
-                
-            self._last_feed_time = time.monotonic()
-            self._is_speaking = True
-            
-        except Exception as e:
-            logger.debug("Error feeding audio to wobbler: %s", e)
-            
-    def _compute_amplitude(self) -> float:
-        """Compute current audio amplitude from buffer."""
-        with self._buffer_lock:
-            if not self._audio_buffer:
-                return 0.0
-            
-            # Concatenate recent audio
-            audio = np.concatenate(list(self._audio_buffer))
-            
-        # RMS amplitude
-        rms = np.sqrt(np.mean(audio ** 2))
-        return min(1.0, rms * 3.0)  # Scale and clamp
-        
-    def _compute_offsets(self, amplitude: float, t: float) -> SpeechOffsets:
-        """Compute head offsets based on amplitude and time.
-        
-        Args:
-            amplitude: Current audio amplitude (0-1)
-            t: Current time for oscillation
-            
-        Returns:
-            Tuple of (x, y, z, roll, pitch, yaw) offsets
-        """
-        if amplitude < 0.01:
-            return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-            
-        # Vertical bob based on amplitude
-        z_offset = amplitude * self.amplitude_scale * np.sin(t * 8.0)
-        
-        # Subtle roll sway
-        roll_offset = amplitude * self.roll_scale * np.sin(t * 3.0)
-        
-        # Pitch variation
-        pitch_offset = amplitude * self.pitch_scale * np.sin(t * 5.0 + 0.5)
-        
-        # Small yaw drift
-        yaw_offset = amplitude * 0.05 * np.sin(t * 2.0)
-        
-        return (0.0, 0.0, z_offset, roll_offset, pitch_offset, yaw_offset)
-        
-    def _run_loop(self) -> None:
-        """Main wobbler loop."""
-        start_time = time.monotonic()
-        
+            self._thread.join()
+        logger.debug("Head wobbler stopped")
+
+    def working_loop(self) -> None:
+        """Convert audio deltas into head movement offsets."""
+        hop_dt = HOP_MS / 1000.0
+
+        logger.debug("Head wobbler thread started")
         while not self._stop_event.is_set():
-            loop_start = time.monotonic()
-            t = loop_start - start_time
-            
-            # Check if we're still receiving audio
-            silence_duration = loop_start - self._last_feed_time
-            
-            if silence_duration > self._speech_timeout:
-                # Decay amplitude when not speaking
-                self._current_amplitude *= np.exp(-self._decay_rate * self.update_period)
-                self._is_speaking = False
+            queue_ref = self.audio_queue
+            try:
+                chunk_generation, sr, chunk = queue_ref.get_nowait()  # (gen, sr, data)
+            except queue.Empty:
+                # avoid while to never exit
+                time.sleep(MOVEMENT_LATENCY_S)
+                continue
+
+            try:
+                with self._state_lock:
+                    current_generation = self._generation
+                if chunk_generation != current_generation:
+                    continue
+
+                if self._base_ts is None:
+                    with self._state_lock:
+                        if self._base_ts is None:
+                            self._base_ts = time.monotonic()
+
+                pcm = np.asarray(chunk).squeeze(0)
+                with self._sway_lock:
+                    results = self.sway.feed(pcm, sr)
+
+                i = 0
+                while i < len(results):
+                    with self._state_lock:
+                        if self._generation != current_generation:
+                            break
+                        base_ts = self._base_ts
+                        hops_done = self._hops_done
+
+                    if base_ts is None:
+                        base_ts = time.monotonic()
+                        with self._state_lock:
+                            if self._base_ts is None:
+                                self._base_ts = base_ts
+                                hops_done = self._hops_done
+
+                    target = base_ts + MOVEMENT_LATENCY_S + hops_done * hop_dt
+                    now = time.monotonic()
+
+                    if now - target >= hop_dt:
+                        lag_hops = int((now - target) / hop_dt)
+                        drop = min(lag_hops, len(results) - i - 1)
+                        if drop > 0:
+                            with self._state_lock:
+                                self._hops_done += drop
+                                hops_done = self._hops_done
+                            i += drop
+                            continue
+
+                    if target > now:
+                        time.sleep(target - now)
+                        with self._state_lock:
+                            if self._generation != current_generation:
+                                break
+
+                    r = results[i]
+                    offsets = (
+                        r["x_mm"] / 1000.0,
+                        r["y_mm"] / 1000.0,
+                        r["z_mm"] / 1000.0,
+                        r["roll_rad"],
+                        r["pitch_rad"],
+                        r["yaw_rad"],
+                    )
+
+                    with self._state_lock:
+                        if self._generation != current_generation:
+                            break
+
+                    self._apply_offsets(offsets)
+
+                    with self._state_lock:
+                        self._hops_done += 1
+                    i += 1
+            finally:
+                queue_ref.task_done()
+        logger.debug("Head wobbler thread exited")
+
+    def reset(self) -> None:
+        """Reset the internal state.
+
+        Call this when speech ends or is interrupted to:
+        - Increment generation (drops stale audio from queue)
+        - Reset timestamps and hop counters
+        - Clear the audio queue
+        - Reset the sway analyzer
+        """
+        with self._state_lock:
+            self._generation += 1
+            self._base_ts = None
+            self._hops_done = 0
+
+        # Drain any queued audio chunks from previous generations
+        drained_any = False
+        while True:
+            try:
+                _, _, _ = self.audio_queue.get_nowait()
+            except queue.Empty:
+                break
             else:
-                # Compute new amplitude with smoothing
-                raw_amplitude = self._compute_amplitude()
-                self._current_amplitude = (
-                    self.smoothing * raw_amplitude +
-                    (1 - self.smoothing) * self._current_amplitude
-                )
-            
-            # Compute and apply offsets
-            offsets = self._compute_offsets(self._current_amplitude, t)
-            
-            # Smooth transition between offsets
-            new_offsets = tuple(
-                self.smoothing * new + (1 - self.smoothing) * old
-                for new, old in zip(offsets, self._current_offsets)
-            )
-            self._current_offsets = new_offsets
-            
-            # Apply to movement system
-            self.set_speech_offsets(new_offsets)
-            
-            # Maintain update rate
-            elapsed = time.monotonic() - loop_start
-            sleep_time = max(0.0, self.update_period - elapsed)
-            if sleep_time > 0:
-                time.sleep(sleep_time)
+                drained_any = True
+                self.audio_queue.task_done()
+
+        with self._sway_lock:
+            self.sway.reset()
+
+        if drained_any:
+            logger.debug("Head wobbler queue drained during reset")

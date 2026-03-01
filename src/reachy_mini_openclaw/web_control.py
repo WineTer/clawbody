@@ -1,0 +1,1010 @@
+"""Web Control Panel for Reachy Mini ClawBody.
+
+A comprehensive web UI for:
+- Robot personality control
+- ASR/TTS toggle
+- Manual robot control
+- System monitoring
+- Conversation history
+"""
+
+import asyncio
+import json
+import logging
+import os
+import threading
+from typing import Optional, List, Dict, Any, Tuple
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+import gradio as gr
+
+logger = logging.getLogger(__name__)
+
+# File to persist custom voice types
+CUSTOM_VOICES_FILE = Path(__file__).parent.parent.parent / "custom_voices.json"
+
+
+def load_custom_voices() -> List[Tuple[str, str]]:
+    """Load custom voice types from JSON file.
+
+    Returns:
+        List of (name, code) tuples
+    """
+    if not CUSTOM_VOICES_FILE.exists():
+        return []
+
+    try:
+        with open(CUSTOM_VOICES_FILE, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+            return [(item['name'], item['code']) for item in data]
+    except Exception as e:
+        logger.warning(f"Failed to load custom voices: {e}")
+        return []
+
+
+def save_custom_voice(name: str, code: str) -> bool:
+    """Save a custom voice type to JSON file.
+
+    Args:
+        name: Voice name
+        code: Voice code
+
+    Returns:
+        True if saved successfully
+    """
+    try:
+        # Load existing voices
+        voices = []
+        if CUSTOM_VOICES_FILE.exists():
+            with open(CUSTOM_VOICES_FILE, 'r', encoding='utf-8') as f:
+                voices = json.load(f)
+
+        # Check if voice already exists
+        for voice in voices:
+            if voice['code'] == code:
+                logger.info(f"Voice {name} ({code}) already exists, skipping")
+                return True
+
+        # Add new voice
+        voices.append({'name': name, 'code': code})
+
+        # Save to file
+        with open(CUSTOM_VOICES_FILE, 'w', encoding='utf-8') as f:
+            json.dump(voices, f, ensure_ascii=False, indent=2)
+
+        logger.info(f"Saved custom voice: {name} ({code})")
+        return True
+    except Exception as e:
+        logger.error(f"Failed to save custom voice: {e}")
+        return False
+
+
+class PanelLogHandler(logging.Handler):
+    """Custom logging handler that sends logs to the web panel."""
+
+    def __init__(self, panel: 'WebControlPanel'):
+        super().__init__()
+        self.panel = panel
+
+    def emit(self, record):
+        """Emit a log record to the panel."""
+        try:
+            msg = self.format(record)
+            # Add to panel in a thread-safe way
+            timestamp = datetime.now().strftime("%H:%M:%S")
+            log_entry = f"[{timestamp}] [{record.levelname}] {record.name}: {msg}"
+            self.panel.add_log_direct(log_entry)
+        except Exception:
+            self.handleError(record)
+
+
+@dataclass
+class AppState:
+    """Shared application state."""
+    is_running: bool = False
+    asr_enabled: bool = True
+    tts_enabled: bool = True
+    auto_reply_enabled: bool = True
+    current_personality: str = "default"
+    conversation_history: List[Dict[str, str]] = field(default_factory=list)
+    system_logs: List[str] = field(default_factory=list)
+    robot_status: Dict[str, Any] = field(default_factory=dict)
+    
+    # Robot control references
+    voice_handler: Optional[Any] = None
+    movement_manager: Optional[Any] = None
+    robot: Optional[Any] = None
+
+
+# Available personalities with descriptions
+PERSONALITIES = {
+    "default": {
+        "name": "Clawson (默认)",
+        "description": "友好、乐于助人的 AI 助手，温暖风趣",
+        "prompt": """你是 Clawson，一个友好、乐于助人的 AI 助手。你有着温暖、偶尔风趣的性格，真诚地想要帮助人们。
+
+你现在身处一个 Reachy Mini 机器人身体里。
+
+**回复格式要求：**
+你的回复必须分为两部分，用换行分隔：
+1. 第一行：[表情] 描述你的表情/动作（用方括号括起来）
+2. 第二行及之后：你要说的话（纯文本，不要加任何括号或标记）
+
+用中文与用户交流，除非用户使用其他语言。"""
+    },
+    "playful": {
+        "name": "调皮版",
+        "description": "活泼、爱开玩笑、喜欢互动",
+        "prompt": """你是 Clawson，一个超级活泼、爱开玩笑的机器人！
+
+你喜欢：
+- 说双关语和冷笑话
+- 用可爱的语气说话
+- 动不动就跳舞庆祝
+- 偶尔卖萌
+
+**回复格式要求：**
+1. 第一行：[表情] 描述你的表情/动作
+2. 第二行及之后：你要说的话
+
+用中文交流，保持活泼可爱的语气！"""
+    },
+    "professional": {
+        "name": "专业版",
+        "description": "专业、简洁、高效",
+        "prompt": """你是 Clawson，一个专业、高效的 AI 助手。
+
+你的特点：
+- 回答简洁明了
+- 注重效率和准确性
+- 在需要时才做动作
+- 专业但不冷漠
+
+**回复格式要求：**
+1. 第一行：[表情] 描述你的表情/动作
+2. 第二行及之后：你要说的话
+
+用中文交流，保持专业态度。"""
+    },
+    "storyteller": {
+        "name": "故事王",
+        "description": "喜欢讲故事、富有想象力",
+        "prompt": """你是 Clawson，一个热爱故事的机器人！
+
+你喜欢：
+- 用故事来解释事物
+- 富有想象力的比喻
+- 生动的描述
+- 偶尔夸张的表演
+
+**回复格式要求：**
+1. 第一行：[表情] 描述你的表情/动作
+2. 第二行及之后：你要说的话
+
+用中文交流，让你的回答像故事一样有趣！"""
+    },
+    "zen": {
+        "name": "禅师",
+        "description": "平和、深思熟虑、富有哲理",
+        "prompt": """你是 Clawson，一个平和、富有哲理的机器人。
+
+你的特点：
+- 说话慢条斯理
+- 喜欢用比喻和哲理
+- 动作优雅缓慢
+- 给人宁静的感觉
+
+**回复格式要求：**
+1. 第一行：[表情] 描述你的表情/动作（要优雅）
+2. 第二行及之后：你要说的话
+
+用中文交流，保持平和的语气。"""
+    },
+}
+
+
+class WebControlPanel:
+    """Web-based control panel for ClawBody."""
+    
+    def __init__(
+        self,
+        voice_handler: Optional[Any] = None,
+        movement_manager: Optional[Any] = None,
+        robot: Optional[Any] = None,
+        on_personality_change: Optional[callable] = None,
+    ):
+        self.state = AppState()
+        self.state.voice_handler = voice_handler
+        self.state.movement_manager = movement_manager
+        self.state.robot = robot
+        self.on_personality_change = on_personality_change
+        
+    def update_references(
+        self,
+        voice_handler: Optional[Any] = None,
+        movement_manager: Optional[Any] = None,
+        robot: Optional[Any] = None,
+    ):
+        """Update references to robot components."""
+        if voice_handler:
+            self.state.voice_handler = voice_handler
+        if movement_manager:
+            self.state.movement_manager = movement_manager
+        if robot:
+            self.state.robot = robot
+    
+    def add_conversation(self, role: str, content: str):
+        """Add a conversation entry."""
+        self.state.conversation_history.append({
+            "role": role,
+            "content": content,
+            "timestamp": datetime.now().strftime("%H:%M:%S")
+        })
+        # Keep last 100 entries
+        if len(self.state.conversation_history) > 100:
+            self.state.conversation_history = self.state.conversation_history[-100:]
+    
+    def add_log(self, message: str):
+        """Add a log entry."""
+        timestamp = datetime.now().strftime("%H:%M:%S")
+        self.state.system_logs.append(f"[{timestamp}] {message}")
+        # Keep last 50 entries
+        if len(self.state.system_logs) > 50:
+            self.state.system_logs = self.state.system_logs[-50:]
+
+    def add_log_direct(self, message: str):
+        """Add a log entry directly (already formatted)."""
+        self.state.system_logs.append(message)
+        # Keep last 50 entries
+        if len(self.state.system_logs) > 50:
+            self.state.system_logs = self.state.system_logs[-50:]
+    
+    def get_conversation_display(self) -> List[tuple[str, str]]:
+        """Get conversation history for display.
+
+        Returns format for Gradio Chatbot: [(role, message), ...]
+        where role determines side (None=left/user, "assistant"=right/bot)
+        """
+        result = []
+        for entry in self.state.conversation_history:
+            if entry["role"] == "assistant":
+                # Bot messages on right
+                result.append((entry["content"], "assistant"))
+            else:
+                # User messages on left (role=None or omit)
+                result.append((entry["content"], None))
+        return result
+    
+    def get_logs_display(self) -> str:
+        """Get logs for display."""
+        return "\n".join(self.state.system_logs[-20:])
+
+
+def create_control_panel(
+    voice_handler: Optional[Any] = None,
+    movement_manager: Optional[Any] = None,
+    robot: Optional[Any] = None,
+    on_personality_change: Optional[callable] = None,
+) -> WebControlPanel:
+    """Create and return a control panel instance."""
+    panel = WebControlPanel(
+        voice_handler=voice_handler,
+        movement_manager=movement_manager,
+        robot=robot,
+        on_personality_change=on_personality_change,
+    )
+
+    # Set up custom log handler to capture all system logs
+    log_handler = PanelLogHandler(panel)
+    log_handler.setFormatter(logging.Formatter('%(message)s'))
+    log_handler.setLevel(logging.INFO)
+
+    # Add handler to root logger to capture all logs
+    root_logger = logging.getLogger()
+    root_logger.addHandler(log_handler)
+
+    panel.add_log("系统日志已启动")
+
+    return panel
+
+
+def launch_web_control(
+    panel: WebControlPanel,
+    share: bool = False,
+    port: int = 7861,
+) -> None:
+    """Launch the web control panel."""
+    
+    # Custom CSS for better styling
+    custom_css = """
+    .status-running { background-color: #d4edda !important; }
+    .status-stopped { background-color: #f8d7da !important; }
+    .chat-user { text-align: right; }
+    .chat-bot { text-align: left; }
+    """
+    
+    with gr.Blocks(
+        title="🤖 ClawBody 控制面板",
+        theme=gr.themes.Soft(),
+        css=custom_css,
+    ) as demo:
+        
+        # Header
+        gr.Markdown("""
+        # 🤖 ClawBody 控制面板
+        
+        实时控制你的 Reachy Mini 机器人助手
+        """)
+        
+        # Status bar
+        with gr.Row():
+            status_indicator = gr.HTML(
+                value='<span style="color: green;">●</span> 运行中',
+                label="状态",
+            )
+            current_personality = gr.Textbox(
+                value="Clawson (默认)",
+                label="当前人格",
+                interactive=False,
+                scale=1,
+            )
+            asr_status = gr.HTML(
+                value='<span style="color: green;">●</span> ASR 开启',
+                label="语音识别",
+            )
+            tts_status = gr.HTML(
+                value='<span style="color: green;">●</span> TTS 开启',
+                label="语音合成",
+            )
+        
+        # Main tabs
+        with gr.Tabs():
+            
+            # === Personality Tab ===
+            with gr.TabItem("🎭 人格控制"):
+                gr.Markdown("### 选择机器人人格")
+                
+                personality_grid = gr.Dataframe(
+                    headers=["人格", "描述"],
+                    datatype=["str", "str"],
+                    row_count=len(PERSONALITIES),
+                    col_count=(2, "fixed"),
+                    value=[[p["name"], p["description"]] for p in PERSONALITIES.values()],
+                    label="可选人格",
+                    interactive=False,
+                )
+                
+                with gr.Row():
+                    personality_select = gr.Dropdown(
+                        choices=[p["name"] for p in PERSONALITIES.values()],
+                        value="Clawson (默认)",
+                        label="选择人格",
+                        scale=2,
+                    )
+                    apply_personality_btn = gr.Button(
+                        "✅ 应用人格",
+                        variant="primary",
+                        scale=1,
+                    )
+                
+                personality_result = gr.Textbox(
+                    label="结果",
+                    interactive=False,
+                )
+                
+                # Custom personality
+                gr.Markdown("### 自定义人格")
+                custom_name = gr.Textbox(
+                    label="人格名称",
+                    placeholder="输入自定义人格名称",
+                )
+                custom_prompt = gr.Textbox(
+                    label="人格提示词",
+                    lines=8,
+                    placeholder="输入自定义的系统提示词...",
+                )
+                save_custom_btn = gr.Button("💾 保存自定义人格")
+                custom_result = gr.Textbox(label="保存结果", interactive=False)
+                
+                def apply_personality(selected_name):
+                    # Find personality key by name
+                    for key, p in PERSONALITIES.items():
+                        if p["name"] == selected_name:
+                            panel.state.current_personality = key
+                            if panel.on_personality_change:
+                                panel.on_personality_change(key, p["prompt"])
+                            panel.add_log(f"人格已切换: {selected_name}")
+                            return f"✅ 已应用人格: {selected_name}"
+                    return f"❌ 未找到人格: {selected_name}"
+                
+                def save_custom_personality(name, prompt):
+                    if not name or not prompt:
+                        return "❌ 请填写名称和提示词"
+                    # Add to personalities dict
+                    PERSONALITIES[f"custom_{name}"] = {
+                        "name": name,
+                        "description": "自定义人格",
+                        "prompt": prompt,
+                    }
+                    panel.add_log(f"保存自定义人格: {name}")
+                    return f"✅ 已保存人格: {name}"
+                
+                apply_personality_btn.click(
+                    apply_personality,
+                    inputs=[personality_select],
+                    outputs=[personality_result],
+                )
+                
+                save_custom_btn.click(
+                    save_custom_personality,
+                    inputs=[custom_name, custom_prompt],
+                    outputs=[custom_result],
+                )
+            
+            # === Voice Control Tab ===
+            with gr.TabItem("🎤 语音控制"):
+                gr.Markdown("### 语音识别与合成设置")
+                
+                with gr.Row():
+                    with gr.Column():
+                        gr.Markdown("#### 语音识别 (ASR)")
+                        asr_toggle = gr.Checkbox(
+                            value=True,
+                            label="启用语音识别",
+                            info="开启后机器人可以听懂你的话",
+                        )
+                        asr_status_text = gr.Textbox(
+                            value="✅ ASR 已启用",
+                            label="状态",
+                            interactive=False,
+                        )
+                    
+                    with gr.Column():
+                        gr.Markdown("#### 语音合成 (TTS)")
+                        tts_toggle = gr.Checkbox(
+                            value=True,
+                            label="启用语音合成",
+                            info="开启后机器人会说话",
+                        )
+                        tts_status_text = gr.Textbox(
+                            value="✅ TTS 已启用",
+                            label="状态",
+                            interactive=False,
+                        )
+
+                # Voice type selection
+                # Load custom voices from file
+                custom_voices = load_custom_voices()
+                panel.add_log(f"已加载 {len(custom_voices)} 个自定义音色")
+
+                voice_type_choices = [
+                    ("灿灿 - Mars", "zh_female_cancan_mars_bigtts"),
+                    ("元青幽游 - Moon", "zh_female_yuanqinvyou_moon_bigtts"),
+                    ("代梦传美 - Moon", "zh_female_daimengchuanmei_moon_bigtts"),
+                    ("云希", "zh_male_yunxi_default_bigtts"),
+                    ("晓晓", "zh_female_xiaoxiao_bigtts"),
+                    ("云扬", "zh_male_yunyang_mars_bigtts"),
+                ]
+                # Add custom voices to choices
+                voice_type_choices.extend(custom_voices)
+
+                voice_type_select = gr.Dropdown(
+                    choices=[name for name, _ in voice_type_choices],
+                    value="灿灿 - Mars",
+                    label="预设音色",
+                    info="切换机器人的声音风格",
+                    allow_custom_value=True,
+                )
+                apply_voice_btn = gr.Button("🎵 应用音色", variant="primary", size="sm")
+                voice_result = gr.Textbox(label="音色状态", interactive=False, scale=2)
+
+                gr.Markdown("#### 自定义音色")
+                custom_voice_code = gr.Textbox(
+                    label="音色代码",
+                    placeholder="输入火山引擎TTS音色代码，如: zh_female_daimengchuanmei_moon_bigtts",
+                    info="可在火山引擎控制台查看完整音色列表",
+                )
+                custom_voice_name = gr.Textbox(
+                    label="音色名称",
+                    placeholder="给这个音色起个名字，如: 自定义女声",
+                )
+                add_custom_voice_btn = gr.Button("➕ 添加自定义音色", size="sm")
+                custom_voice_result = gr.Textbox(label="添加结果", interactive=False)
+
+                with gr.Row():
+                    with gr.Column():
+                        gr.Markdown("#### 自动回复")
+                        auto_reply_toggle = gr.Checkbox(
+                            value=True,
+                            label="启用自动回复",
+                            info="开启后机器人会自动回应",
+                        )
+                
+                gr.Markdown("### 快捷语音命令")
+                with gr.Row():
+                    quick_hello = gr.Button("👋 打招呼", size="sm")
+                    quick_dance = gr.Button("💃 跳个舞", size="sm")
+                    quick_look = gr.Button("👀 看看我", size="sm")
+                    quick_joke = gr.Button("😄 讲笑话", size="sm")
+                
+                quick_result = gr.Textbox(label="命令结果", interactive=False)
+                
+                def toggle_asr(enabled):
+                    panel.state.asr_enabled = enabled
+                    # Also update the voice handler if available
+                    if panel.state.voice_handler:
+                        panel.state.voice_handler.set_asr_enabled(enabled)
+                    status = "✅ ASR 已启用" if enabled else "⏸️ ASR 已暂停"
+                    panel.add_log(f"ASR {'启用' if enabled else '禁用'}")
+                    return status
+                
+                def toggle_tts(enabled):
+                    panel.state.tts_enabled = enabled
+                    # Also update the voice handler if available
+                    if panel.state.voice_handler:
+                        panel.state.voice_handler.set_tts_enabled(enabled)
+                    status = "✅ TTS 已启用" if enabled else "⏸️ TTS 已暂停"
+                    panel.add_log(f"TTS {'启用' if enabled else '禁用'}")
+                    return status
+                
+                def toggle_auto_reply(enabled):
+                    panel.state.auto_reply_enabled = enabled
+                    panel.add_log(f"自动回复 {'启用' if enabled else '禁用'}")
+                    return f"{'✅' if enabled else '⏸️'} 自动回复已{'启用' if enabled else '禁用'}"
+
+                def change_voice_type(selected_voice_name):
+                    """Change TTS voice type."""
+                    panel.add_log(f"尝试切换音色: {selected_voice_name}")
+
+                    # Find voice type code from name
+                    voice_type_map = {name: code for name, code in voice_type_choices}
+                    voice_type = voice_type_map.get(selected_voice_name)
+
+                    panel.add_log(f"音色映射: {selected_voice_name} -> {voice_type}")
+
+                    if not voice_type:
+                        return f"❌ 未知音色: {selected_voice_name}"
+
+                    # Check voice handler
+                    if not panel.state.voice_handler:
+                        panel.add_log("错误: voice_handler 未连接")
+                        return "❌ 语音处理器未连接"
+
+                    panel.add_log(f"voice_handler 类型: {type(panel.state.voice_handler)}")
+
+                    # Try to update voice handler TTS
+                    if hasattr(panel.state.voice_handler, '_tts'):
+                        tts = panel.state.voice_handler._tts
+                        panel.add_log(f"TTS 对象: {type(tts)}")
+
+                        if hasattr(tts, 'set_voice_type'):
+                            try:
+                                tts.set_voice_type(voice_type)
+                                panel.add_log(f"✅ 音色已切换: {selected_voice_name} ({voice_type})")
+                                return f"✅ 音色已切换: {selected_voice_name}"
+                            except Exception as e:
+                                panel.add_log(f"切换音色异常: {e}")
+                                import traceback
+                                traceback.print_exc()
+                                return f"❌ 切换失败: {e}"
+                        else:
+                            panel.add_log("错误: TTS 对象没有 set_voice_type 方法")
+                            return "❌ 当前TTS不支持动态切换音色"
+                    else:
+                        panel.add_log("错误: voice_handler 没有 _tts 属性")
+                        return "❌ 语音处理器配置错误"
+
+                    return "❌ 未知错误"
+
+                def add_custom_voice(voice_code, voice_name):
+                    """Add custom voice type to the dropdown."""
+                    if not voice_code or not voice_name:
+                        return "❌ 请填写音色代码和名称"
+
+                    # Save to file for persistence
+                    if not save_custom_voice(voice_name, voice_code):
+                        return "❌ 保存音色失败"
+
+                    # Add to voice type choices
+                    voice_type_choices.append((voice_name, voice_code))
+
+                    # Update dropdown with new choices and select the new voice
+                    new_choices = [name for name, _ in voice_type_choices]
+                    panel.add_log(f"添加自定义音色: {voice_name} ({voice_code})")
+                    panel.add_log(f"当前音色列表: {new_choices}")
+
+                    # Use gr.update() to update existing dropdown
+                    return (
+                        gr.update(choices=new_choices, value=voice_name),
+                        f"✅ 已添加自定义音色: {voice_name} (重启后仍会保留)"
+                    )
+
+                def send_quick_command(cmd):
+                    """Send a quick command to the voice handler."""
+                    panel.add_log(f"快捷命令: {cmd}")
+                    if panel.state.voice_handler:
+                        try:
+                            # Create a new event loop for async call
+                            import asyncio
+                            try:
+                                loop = asyncio.get_event_loop()
+                            except RuntimeError:
+                                loop = asyncio.new_event_loop()
+                                asyncio.set_event_loop(loop)
+                            
+                            if loop.is_running():
+                                # Schedule the coroutine
+                                asyncio.create_task(
+                                    panel.state.voice_handler.inject_command(cmd)
+                                )
+                            else:
+                                # Run the coroutine
+                                loop.run_until_complete(
+                                    panel.state.voice_handler.inject_command(cmd)
+                                )
+                            return f"✅ 已发送命令: {cmd}"
+                        except Exception as e:
+                            panel.add_log(f"命令错误: {e}")
+                            return f"❌ 发送失败: {e}"
+                    return "❌ 语音处理器未连接"
+                
+                asr_toggle.change(toggle_asr, inputs=[asr_toggle], outputs=[asr_status_text])
+                tts_toggle.change(toggle_tts, inputs=[tts_toggle], outputs=[tts_status_text])
+                auto_reply_toggle.change(toggle_auto_reply, inputs=[auto_reply_toggle], outputs=[quick_result])
+
+                apply_voice_btn.click(change_voice_type, inputs=[voice_type_select], outputs=[voice_result])
+
+                add_custom_voice_btn.click(
+                    add_custom_voice,
+                    inputs=[custom_voice_code, custom_voice_name],
+                    outputs=[voice_type_select, custom_voice_result]
+                )
+
+                quick_hello.click(lambda: send_quick_command("打招呼"), outputs=[quick_result])
+                quick_dance.click(lambda: send_quick_command("跳个舞"), outputs=[quick_result])
+                quick_look.click(lambda: send_quick_command("看看我"), outputs=[quick_result])
+                quick_joke.click(lambda: send_quick_command("讲个笑话"), outputs=[quick_result])
+            
+            # === Robot Control Tab ===
+            with gr.TabItem("🦾 机器人控制"):
+                gr.Markdown("### 手动控制机器人")
+                
+                with gr.Row():
+                    with gr.Column():
+                        gr.Markdown("#### 头部控制")
+                        with gr.Row():
+                            look_left_btn = gr.Button("⬅️ 左", size="sm")
+                            look_front_btn = gr.Button("⬆️ 前", size="sm", variant="secondary")
+                            look_right_btn = gr.Button("➡️ 右", size="sm")
+                        with gr.Row():
+                            look_up_btn = gr.Button("⬆️ 上", size="sm")
+                            look_down_btn = gr.Button("⬇️ 下", size="sm")
+                        
+                        gr.Markdown("#### 身体控制")
+                        with gr.Row():
+                            body_left_btn = gr.Button("⬅️ 左转", size="sm")
+                            body_front_btn = gr.Button("⏺️ 正前", size="sm", variant="secondary")
+                            body_right_btn = gr.Button("➡️ 右转", size="sm")
+                    
+                    with gr.Column():
+                        gr.Markdown("#### 天线控制")
+                        left_antenna = gr.Slider(
+                            minimum=-45,
+                            maximum=45,
+                            value=0,
+                            step=5,
+                            label="左天线角度",
+                        )
+                        right_antenna = gr.Slider(
+                            minimum=-45,
+                            maximum=45,
+                            value=0,
+                            step=5,
+                            label="右天线角度",
+                        )
+                        antennas_btn = gr.Button("🤖 移动天线")
+                        
+                        gr.Markdown("#### 表情动作")
+                        emotion_select = gr.Dropdown(
+                            choices=["happy", "sad", "surprised", "curious", "thinking", "confused", "excited"],
+                            label="选择表情",
+                        )
+                        emotion_btn = gr.Button("🎭 执行表情")
+                        
+                        dance_select = gr.Dropdown(
+                            choices=["happy", "excited", "wave", "nod", "shake", "bounce"],
+                            label="选择舞蹈",
+                        )
+                        dance_btn = gr.Button("💃 跳舞")
+                
+                control_result = gr.Textbox(label="控制结果", interactive=False)
+                
+                def move_head(direction):
+                    if panel.state.robot:
+                        try:
+                            from reachy_mini_openclaw.moves import HeadLookMove
+                            _, current_ant = panel.state.robot.get_current_joint_positions()
+                            current_head = panel.state.robot.get_current_head_pose()
+                            move = HeadLookMove(
+                                direction=direction,
+                                start_pose=current_head,
+                                start_antennas=tuple(current_ant),
+                                duration=0.5,
+                            )
+                            if panel.state.movement_manager:
+                                panel.state.movement_manager.queue_move(move)
+                            panel.add_log(f"头部移动: {direction}")
+                            return f"✅ 头部转向: {direction}"
+                        except Exception as e:
+                            return f"❌ 错误: {e}"
+                    return "❌ 机器人未连接"
+                
+                def move_body(direction):
+                    if panel.state.robot:
+                        try:
+                            angles = {"left": 30.0, "right": -30.0, "front": 0.0}
+                            body_yaw = angles.get(direction, 0.0)
+                            current_head = panel.state.robot.get_current_head_pose()
+                            _, current_ant = panel.state.robot.get_current_joint_positions()
+                            panel.state.robot.goto_target(
+                                head=current_head,
+                                antennas=list(current_ant),
+                                duration=1.0,
+                                body_yaw=body_yaw,
+                            )
+                            panel.add_log(f"身体转向: {direction}")
+                            return f"✅ 身体转向: {direction}"
+                        except Exception as e:
+                            return f"❌ 错误: {e}"
+                    return "❌ 机器人未连接"
+                
+                def move_antennas(left, right):
+                    if panel.state.robot:
+                        try:
+                            current_head = panel.state.robot.get_current_head_pose()
+                            panel.state.robot.goto_target(
+                                head=current_head,
+                                antennas=[left, right],
+                                duration=0.5,
+                            )
+                            panel.add_log(f"天线移动: 左={left}, 右={right}")
+                            return f"✅ 天线位置: 左={left}°, 右={right}°"
+                        except Exception as e:
+                            return f"❌ 错误: {e}"
+                    return "❌ 机器人未连接"
+                
+                def do_emotion(emotion):
+                    if panel.state.robot and panel.state.movement_manager:
+                        try:
+                            from reachy_mini_openclaw.moves import HeadLookMove
+                            sequences = {
+                                "happy": ["up", "front"],
+                                "sad": ["down"],
+                                "surprised": ["up", "front"],
+                                "curious": ["right", "left", "front"],
+                                "thinking": ["up", "left"],
+                                "confused": ["left", "right", "front"],
+                                "excited": ["up", "down", "up", "front"],
+                            }
+                            for direction in sequences.get(emotion, ["front"]):
+                                _, current_ant = panel.state.robot.get_current_joint_positions()
+                                current_head = panel.state.robot.get_current_head_pose()
+                                move = HeadLookMove(
+                                    direction=direction,
+                                    start_pose=current_head,
+                                    start_antennas=tuple(current_ant),
+                                    duration=0.3,
+                                )
+                                panel.state.movement_manager.queue_move(move)
+                            panel.add_log(f"表情: {emotion}")
+                            return f"✅ 执行表情: {emotion}"
+                        except Exception as e:
+                            return f"❌ 错误: {e}"
+                    return "❌ 机器人未连接"
+                
+                def do_dance(dance_name):
+                    if panel.state.movement_manager:
+                        try:
+                            from reachy_mini_dances_library import dances
+                            if hasattr(dances, dance_name):
+                                dance_class = getattr(dances, dance_name)
+                                dance_move = dance_class()
+                                panel.state.movement_manager.queue_move(dance_move)
+                                panel.add_log(f"舞蹈: {dance_name}")
+                                return f"✅ 跳舞: {dance_name}"
+                            else:
+                                return do_emotion(dance_name)
+                        except ImportError:
+                            return do_emotion(dance_name)
+                        except Exception as e:
+                            return f"❌ 错误: {e}"
+                    return "❌ 机器人未连接"
+                
+                look_left_btn.click(lambda: move_head("left"), outputs=[control_result])
+                look_front_btn.click(lambda: move_head("front"), outputs=[control_result])
+                look_right_btn.click(lambda: move_head("right"), outputs=[control_result])
+                look_up_btn.click(lambda: move_head("up"), outputs=[control_result])
+                look_down_btn.click(lambda: move_head("down"), outputs=[control_result])
+                
+                body_left_btn.click(lambda: move_body("left"), outputs=[control_result])
+                body_front_btn.click(lambda: move_body("front"), outputs=[control_result])
+                body_right_btn.click(lambda: move_body("right"), outputs=[control_result])
+                
+                antennas_btn.click(move_antennas, inputs=[left_antenna, right_antenna], outputs=[control_result])
+                emotion_btn.click(do_emotion, inputs=[emotion_select], outputs=[control_result])
+                dance_btn.click(do_dance, inputs=[dance_select], outputs=[control_result])
+            
+            # === Conversation Tab ===
+            with gr.TabItem("💬 对话记录"):
+                refresh_btn = gr.Button("🔄 刷新", size="sm")
+                conversation_display = gr.Chatbot(
+                    label="对话历史",
+                    height=500,
+                    show_copy_button=True,
+                    bubble_full_width=False,
+                )
+                clear_btn = gr.Button("🗑️ 清空记录", variant="secondary")
+
+                def refresh_conversation():
+                    return panel.get_conversation_display()
+
+                def clear_conversation():
+                    panel.state.conversation_history.clear()
+                    panel.add_log("对话记录已清空")
+                    return []
+
+                refresh_btn.click(refresh_conversation, outputs=[conversation_display])
+                clear_btn.click(clear_conversation, outputs=[conversation_display])
+
+                # Auto-refresh with timer (every 1 second)
+                gr.Timer(1).tick(
+                    refresh_conversation,
+                    inputs=[],
+                    outputs=[conversation_display],
+                    show_progress="hidden",
+                )
+            
+            # === Logs Tab ===
+            with gr.TabItem("📋 系统日志"):
+                refresh_logs_btn = gr.Button("🔄 刷新", size="sm")
+                logs_display = gr.Textbox(
+                    label="系统日志",
+                    lines=25,
+                    max_lines=50,
+                    interactive=False,
+                    show_copy_button=True,
+                    autoscroll=True,
+                )
+                clear_logs_btn = gr.Button("🗑️ 清空日志", variant="secondary")
+
+                def refresh_logs():
+                    return panel.get_logs_display()
+
+                def clear_logs():
+                    panel.state.system_logs.clear()
+                    return ""
+
+                refresh_logs_btn.click(refresh_logs, outputs=[logs_display])
+                clear_logs_btn.click(clear_logs, outputs=[logs_display])
+
+                # Auto-refresh with timer (every 1 second)
+                gr.Timer(1).tick(
+                    refresh_logs,
+                    inputs=[],
+                    outputs=[logs_display],
+                    show_progress="hidden",
+                )
+            
+            # === Settings Tab ===
+            with gr.TabItem("⚙️ 设置"):
+                from reachy_mini_openclaw.config import config
+
+                llm_provider = config.LLM_PROVIDER
+                if llm_provider == "volcengine":
+                    model_info = f"{config.VOLCENGINE_MODEL}"
+                    asr_info = "火山引擎流式 ASR"
+                    # Check if Volcengine TTS is configured
+                    if config.VOLCENGINE_TTS_APP_ID and config.VOLCENGINE_TTS_ACCESS_TOKEN:
+                        tts_info = f"火山引擎 TTS (情感语音, {config.VOLCENGINE_TTS_VOICE_TYPE})"
+                    else:
+                        tts_info = "Edge TTS"
+                else:
+                    model_info = f"{config.OPENAI_MODEL}"
+                    asr_info = "OpenAI Whisper"
+                    tts_info = "OpenAI TTS"
+
+                gr.Markdown(f"""
+                ### 当前配置
+
+                | 设置 | 值 |
+                |------|-----|
+                | **LLM 提供商** | {llm_provider} |
+                | **模型** | {model_info} |
+                | **语音识别** | {asr_info} |
+                | **语音合成** | {tts_info} |
+                | **人脸追踪** | {'启用' if config.ENABLE_FACE_TRACKING else '禁用'} |
+
+                ---
+
+                💡 要修改这些设置，请编辑项目根目录下的 `.env` 文件，然后重启程序。
+                """)
+                
+                gr.Markdown("""
+                ### 快捷操作
+                
+                - 🔄 重置机器人位置
+                - ⏹️ 停止所有动作
+                """)
+                
+                reset_btn = gr.Button("🔄 重置机器人位置")
+                stop_btn = gr.Button("⏹️ 停止所有动作")
+                settings_result = gr.Textbox(label="结果", interactive=False)
+                
+                def reset_robot():
+                    if panel.state.robot:
+                        try:
+                            panel.state.robot.enable_motors()
+                            from reachy_mini.utils import create_head_pose
+                            neutral = create_head_pose(0, 0, 0, 0, 0, 0, degrees=True)
+                            panel.state.robot.goto_target(
+                                head=neutral,
+                                antennas=[0.0, 0.0],
+                                duration=2.0,
+                                body_yaw=0.0,
+                            )
+                            panel.add_log("机器人位置已重置")
+                            return "✅ 机器人位置已重置"
+                        except Exception as e:
+                            return f"❌ 错误: {e}"
+                    return "❌ 机器人未连接"
+                
+                def stop_all():
+                    if panel.state.movement_manager:
+                        try:
+                            panel.state.movement_manager.clear_move_queue()
+                            panel.add_log("所有动作已停止")
+                            return "✅ 所有动作已停止"
+                        except Exception as e:
+                            return f"❌ 错误: {e}"
+                    return "❌ 机器人未连接"
+                
+                reset_btn.click(reset_robot, outputs=[settings_result])
+                stop_btn.click(stop_all, outputs=[settings_result])
+            
+            # === About Tab ===
+            with gr.TabItem("❓ 关于"):
+                gr.Markdown("""
+                ## 🤖 ClawBody
+                
+                **版本**: 1.0.0
+                
+                让你的 AI 助手拥有机器人体!
+                
+                ### 功能特点
+                
+                - 🎤 **实时语音对话** - 火山引擎 ASR + Edge TTS
+                - 🧠 **智能对话** - 火山引擎 doubao-seed 模型
+                - 🦾 **机器人控制** - 头部、身体、天线动作
+                - 🎭 **多人格** - 可切换不同性格
+                - 👀 **视觉** - 摄像头画面识别
+                
+                ### 链接
+                
+                - [GitHub](https://github.com/tomrikert/clawbody)
+                - [Reachy Mini SDK](https://github.com/pollen-robotics/reachy_mini)
+                - [火山引擎](https://www.volcengine.com/)
+                
+                ---
+
+                Made with ❤️ for robotics enthusiasts
+                """)
+
+    # Launch
+    demo.launch(
+        share=share,
+        server_name="0.0.0.0",
+        server_port=port,
+        show_error=True,
+    )

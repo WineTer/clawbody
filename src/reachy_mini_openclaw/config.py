@@ -19,10 +19,29 @@ load_dotenv(_project_root / ".env")
 class Config:
     """Application configuration loaded from environment variables."""
     
+    # LLM Provider Selection: "openai" or "volcengine"
+    LLM_PROVIDER: str = field(default_factory=lambda: os.getenv("LLM_PROVIDER", "volcengine"))
+    
     # OpenAI Configuration
     OPENAI_API_KEY: str = field(default_factory=lambda: os.getenv("OPENAI_API_KEY", ""))
     OPENAI_MODEL: str = field(default_factory=lambda: os.getenv("OPENAI_MODEL", "gpt-4o-realtime-preview-2024-12-17"))
     OPENAI_VOICE: str = field(default_factory=lambda: os.getenv("OPENAI_VOICE", "cedar"))
+    
+    # Volcengine (火山引擎) Configuration - OpenAI compatible API
+    VOLCENGINE_API_KEY: str = field(default_factory=lambda: os.getenv("VOLCENGINE_API_KEY", ""))
+    VOLCENGINE_BASE_URL: str = field(default_factory=lambda: os.getenv("VOLCENGINE_BASE_URL", "https://ark.cn-beijing.volces.com/api/coding/v3"))
+    VOLCENGINE_MODEL: str = field(default_factory=lambda: os.getenv("VOLCENGINE_MODEL", "kimi-k2.5"))
+    
+    # Volcengine ASR (火山引擎流式语音识别)
+    VOLCENGINE_ASR_APP_ID: str = field(default_factory=lambda: os.getenv("VOLCENGINE_ASR_APP_ID", ""))
+    VOLCENGINE_ASR_ACCESS_KEY: str = field(default_factory=lambda: os.getenv("VOLCENGINE_ASR_ACCESS_KEY", ""))
+    VOLCENGINE_ASR_RESOURCE_ID: str = field(default_factory=lambda: os.getenv("VOLCENGINE_ASR_RESOURCE_ID", "volc.bigasr.sauc.duration"))
+    VOLCENGINE_ASR_URL: str = field(default_factory=lambda: os.getenv("VOLCENGINE_ASR_URL", "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async"))
+
+    # Volcengine TTS (火山引擎语音合成)
+    VOLCENGINE_TTS_APP_ID: str = field(default_factory=lambda: os.getenv("VOLCENGINE_TTS_APP_ID", ""))
+    VOLCENGINE_TTS_ACCESS_TOKEN: str = field(default_factory=lambda: os.getenv("VOLCENGINE_TTS_ACCESS_TOKEN", ""))
+    VOLCENGINE_TTS_VOICE_TYPE: str = field(default_factory=lambda: os.getenv("VOLCENGINE_TTS_VOICE_TYPE", "zh_female_cancan_mars_bigtts"))
     
     # OpenClaw Gateway Configuration
     OPENCLAW_GATEWAY_URL: str = field(default_factory=lambda: os.getenv("OPENCLAW_GATEWAY_URL", "ws://localhost:18789"))
@@ -46,9 +65,22 @@ class Config:
     
     # Local Vision Processing
     ENABLE_LOCAL_VISION: bool = field(default_factory=lambda: os.getenv("ENABLE_LOCAL_VISION", "false").lower() == "true")
-    LOCAL_VISION_MODEL: str = field(default_factory=lambda: os.getenv("LOCAL_VISION_MODEL", "HuggingFaceTB/SmolVLM2-256M-Video-Instruct"))
-    VISION_DEVICE: str = field(default_factory=lambda: os.getenv("VISION_DEVICE", "auto"))  # "auto", "cuda", "mps", "cpu"
+    LOCAL_VISION_MODEL: str = field(default_factory=lambda: os.getenv("LOCAL_VISION_MODEL", "HuggingFaceTB/SmolVLM2-2.2B-Video-Instruct"))
+    VISION_DEVICE: str = field(default_factory=lambda: os.getenv("VISION_DEVICE", "cuda"))  # Use CUDA by default for RTX 4070 SUPER
     HF_HOME: str = field(default_factory=lambda: os.getenv("HF_HOME", os.path.expanduser("~/.cache/huggingface")))
+
+    # Multi-Vision Backend Configuration
+    # Options for VISION_BACKEND: "local", "openai", "claude", "gemini", "auto"
+    VISION_BACKEND: str = field(default_factory=lambda: os.getenv("VISION_BACKEND", "auto"))  # "auto" tries all backends in order
+
+    # Vision API Keys (for online vision services)
+    ANTHROPIC_API_KEY: str = field(default_factory=lambda: os.getenv("ANTHROPIC_API_KEY", ""))  # For Claude Vision
+    GEMINI_API_KEY: str = field(default_factory=lambda: os.getenv("GEMINI_API_KEY", ""))  # For Gemini Vision
+
+    # Vision Model Selection (for online APIs)
+    OPENAI_VISION_MODEL: str = field(default_factory=lambda: os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"))  # or "gpt-4o"
+    CLAUDE_VISION_MODEL: str = field(default_factory=lambda: os.getenv("CLAUDE_VISION_MODEL", "claude-3-5-sonnet-20241022"))
+    GEMINI_VISION_MODEL: str = field(default_factory=lambda: os.getenv("GEMINI_VISION_MODEL", "gemini-2.0-flash-exp"))
     
     # Custom Profile (for personality customization)
     CUSTOM_PROFILE: Optional[str] = field(default_factory=lambda: os.getenv("REACHY_MINI_CUSTOM_PROFILE"))
@@ -56,8 +88,13 @@ class Config:
     def validate(self) -> list[str]:
         """Validate configuration and return list of errors."""
         errors = []
-        if not self.OPENAI_API_KEY:
-            errors.append("OPENAI_API_KEY is required")
+        # Validate based on LLM provider
+        if self.LLM_PROVIDER == "volcengine":
+            if not self.VOLCENGINE_API_KEY:
+                errors.append("VOLCENGINE_API_KEY is required when using volcengine provider")
+        else:  # openai
+            if not self.OPENAI_API_KEY:
+                errors.append("OPENAI_API_KEY is required when using openai provider")
         return errors
 
 

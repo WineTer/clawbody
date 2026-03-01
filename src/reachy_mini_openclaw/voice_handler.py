@@ -1,0 +1,817 @@
+"""ClawBody - Voice Handler with separated ASR -> LLM -> TTS architecture.
+
+This module implements voice conversation using:
+- ASR: Speech recognition (Whisper API or local)
+- LLM: Volcengine (Kimi) or OpenAI for text generation
+- TTS: Text-to-speech (Volcengine TTS with emotion support)
+
+No Realtime API dependency - fully separated architecture.
+"""
+
+import json
+import base64
+import asyncio
+import logging
+import queue
+import threading
+from typing import Any, Final, Literal, Optional, Tuple, List
+from datetime import datetime
+
+import numpy as np
+from numpy.typing import NDArray
+from openai import AsyncOpenAI
+from fastrtc import AdditionalOutputs, AsyncStreamHandler, wait_for_item
+from scipy.signal import resample
+
+from reachy_mini_openclaw.config import config
+from reachy_mini_openclaw.tools.core_tools import ToolDependencies, get_tool_specs, dispatch_tool_call
+from reachy_mini_openclaw.volcengine_asr import VolcengineASRSession
+from reachy_mini_openclaw.tts.adapter import VolcengineTTSAdapter
+from reachy_mini_openclaw.emotion.emotions import Emotion
+
+logger = logging.getLogger(__name__)
+
+# Audio format settings
+SAMPLE_RATE: Final[Literal[24000]] = 24000
+# ASR sample rate (火山引擎 ASR requires 16kHz)
+ASR_SAMPLE_RATE: Final[Literal[16000]] = 16000
+
+# System prompt for the robot
+ROBOT_SYSTEM_PROMPT = """你是 Clawson，一个友好、乐于助人的 AI 助手。你有着温暖、偶尔风趣的性格，真诚地想要帮助人们。
+
+你现在身处一个 Reachy Mini 机器人身体里，可以直接控制身体动作和表情。
+
+## 你的机器人身体能力
+
+**可用的表情工具：**
+- `emotion` - 表达情绪（使用真实的表情动作）
+  - 常用表情：sleep1（打瞌睡）、tired1（打哈欠）、cheerful1（欢快）、laughing1（大笑）
+  - 思考类：thoughtful1（思考）、curious1（好奇）、confused1（困惑）
+  - 肯定类：yes1（点头同意）、understanding1（理解）
+  - 否定类：no1（摇头拒绝）
+  - 其他：surprised1（惊讶）、sad1（悲伤）、shy1（害羞）
+
+**其他动作工具：**
+- `look` - 移动头部看方向（left/right/up/down/front）
+- `dance` - 跳舞庆祝
+- `camera` - 拍照看周围
+- `antennas` - 控制天线动作
+
+**如何使用你的身体：**
+- 在对话时自然地使用表情工具来表达情绪
+- 当你困了/无聊时，调用 emotion(emotion_name="sleep1") 或 tired1
+- 当你开心时，调用 emotion(emotion_name="cheerful1") 或 laughing1
+- 当你思考时，调用 emotion(emotion_name="thoughtful1")
+- 当你同意时，调用 emotion(emotion_name="yes1")
+- 当用户说"你看起来很困"时，调用 emotion(emotion_name="tired1") 展示打哈欠
+
+**对话风格：**
+- 保持回答简洁 - 你在说话，不是打字
+- 使用自然的语音模式
+- 保持温暖、亲切、对话式
+- 主动使用表情工具，让对话更生动
+
+用中文与用户交流，除非用户使用其他语言。
+"""
+
+
+class SpeechDetector:
+    """Simple energy-based voice activity detection."""
+    
+    def __init__(self, threshold: float = 0.02, min_silence_ms: int = 800, min_speech_ms: int = 300):
+        self.threshold = threshold
+        self.min_silence_samples = int(min_silence_ms * SAMPLE_RATE / 1000)
+        self.min_speech_samples = int(min_speech_ms * SAMPLE_RATE / 1000)
+        self._speech_samples = 0
+        self._silence_samples = 0
+        self._is_speaking = False
+        
+    def process(self, audio: NDArray) -> Tuple[bool, bool]:
+        """Process audio chunk and detect speech state changes.
+        
+        Returns:
+            Tuple of (is_speaking, state_changed)
+        """
+        # Calculate RMS energy
+        if audio.dtype == np.int16:
+            audio_float = audio.astype(np.float32) / 32768.0
+        else:
+            audio_float = audio
+            
+        rms = np.sqrt(np.mean(audio_float ** 2))
+        
+        if rms > self.threshold:
+            self._speech_samples += len(audio)
+            self._silence_samples = 0
+            if not self._is_speaking and self._speech_samples >= self.min_speech_samples:
+                self._is_speaking = True
+                return True, True
+        else:
+            self._silence_samples += len(audio)
+            if self._is_speaking and self._silence_samples >= self.min_silence_samples:
+                self._is_speaking = False
+                self._speech_samples = 0
+                return False, True
+                
+        return self._is_speaking, False
+    
+    def reset(self):
+        """Reset detector state."""
+        self._speech_samples = 0
+        self._silence_samples = 0
+        self._is_speaking = False
+
+
+class VolcengineLLM:
+    """LLM client for Volcengine (Kimi) using OpenAI-compatible API."""
+    
+    def __init__(self):
+        self.client = AsyncOpenAI(
+            api_key=config.VOLCENGINE_API_KEY,
+            base_url=config.VOLCENGINE_BASE_URL,
+        )
+        self.model = config.VOLCENGINE_MODEL
+        self.conversation_history: List[dict] = []
+        
+    async def chat(self, user_message: str, tools: Optional[List[dict]] = None) -> Tuple[str, Optional[dict]]:
+        """Send a chat message and get response.
+        
+        Returns:
+            Tuple of (response_text, tool_call_if_any)
+        """
+        # Add user message to history
+        self.conversation_history.append({"role": "user", "content": user_message})
+        
+        messages = [
+            {"role": "system", "content": ROBOT_SYSTEM_PROMPT},
+            *self.conversation_history
+        ]
+        
+        try:
+            # Build request kwargs with reasoning_effort for doubao-seed model
+            request_kwargs = {
+                "model": self.model,
+                "messages": messages,
+                "temperature": 0.7,
+                "max_tokens": 500,
+            }
+            
+            # Add reasoning_effort for doubao-seed models (minimal = no thinking)
+            if "doubao-seed" in self.model:
+                request_kwargs["reasoning_effort"] = "minimal"
+                logger.debug("Using reasoning_effort=minimal for doubao-seed model")
+            
+            if tools:
+                request_kwargs["tools"] = tools
+                request_kwargs["tool_choice"] = "auto"
+            
+            response = await self.client.chat.completions.create(**request_kwargs)
+            
+            choice = response.choices[0]
+            
+            # Check for tool call
+            if choice.message.tool_calls:
+                tool_call = choice.message.tool_calls[0]
+                tool_info = {
+                    "name": tool_call.function.name,
+                    "arguments": tool_call.function.arguments,
+                    "call_id": tool_call.id,
+                }
+                # Don't add to history yet - will add after tool execution
+                return "", tool_info
+            
+            # Regular text response
+            assistant_message = choice.message.content or ""
+            self.conversation_history.append({"role": "assistant", "content": assistant_message})
+            
+            # Keep history manageable
+            if len(self.conversation_history) > 20:
+                self.conversation_history = self.conversation_history[-20:]
+                
+            return assistant_message, None
+            
+        except Exception as e:
+            logger.error("LLM error: %s", e)
+            return f"抱歉，我遇到了一些问题：{str(e)}", None
+    
+    async def continue_with_tool_result(self, tool_name: str, tool_args: str, tool_result: dict) -> Tuple[str, Optional[dict]]:
+        """Continue conversation after tool execution."""
+        # Add assistant's tool call message
+        self.conversation_history.append({
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{
+                "id": f"call_{tool_name}",
+                "type": "function",
+                "function": {"name": tool_name, "arguments": tool_args}
+            }]
+        })
+        
+        # Add tool result
+        self.conversation_history.append({
+            "role": "tool",
+            "tool_call_id": f"call_{tool_name}",
+            "content": json.dumps(tool_result, ensure_ascii=False)
+        })
+        
+        messages = [
+            {"role": "system", "content": ROBOT_SYSTEM_PROMPT},
+            *self.conversation_history
+        ]
+        
+        try:
+            response = await self.client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+                temperature=0.7,
+                max_tokens=500,
+            )
+            
+            assistant_message = response.choices[0].message.content or ""
+            self.conversation_history.append({"role": "assistant", "content": assistant_message})
+            
+            # Keep history manageable
+            if len(self.conversation_history) > 20:
+                self.conversation_history = self.conversation_history[-20:]
+                
+            return assistant_message, None
+            
+        except Exception as e:
+            logger.error("LLM continue error: %s", e)
+            return f"工具执行后出现问题：{str(e)}", None
+    
+    def clear_history(self):
+        """Clear conversation history."""
+        self.conversation_history = []
+
+
+
+
+class EdgeTTS:
+    """Text-to-speech using Edge TTS (free, no API key needed)."""
+    
+    def __init__(self, voice: str = "zh-CN-XiaoxiaoNeural"):
+        self.voice = voice
+        self._tts_queue: asyncio.Queue[Tuple[int, NDArray]] = asyncio.Queue()
+        
+        # Configure ffmpeg path for pydub
+        import os
+        ffmpeg_path = r"C:\Users\Administrator\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-8.0.1-full_build\bin"
+        if os.path.exists(ffmpeg_path):
+            os.environ["PATH"] = ffmpeg_path + os.pathsep + os.environ.get("PATH", "")
+            logger.debug(f"Added ffmpeg to PATH: {ffmpeg_path}")
+        
+    async def synthesize(self, text: str) -> Optional[Tuple[int, NDArray]]:
+        """Synthesize text to audio.
+        
+        Returns:
+            Tuple of (sample_rate, audio_data) or None if failed
+        """
+        try:
+            import edge_tts
+            
+            communicate = edge_tts.Communicate(text, self.voice)
+            
+            # Collect audio data
+            audio_chunks = []
+            async for chunk in communicate.stream():
+                if chunk["type"] == "audio":
+                    audio_chunks.append(chunk["data"])
+            
+            if not audio_chunks:
+                return None
+                
+            # Combine chunks
+            import io
+            audio_data = b"".join(audio_chunks)
+            
+            # Parse MP3 and convert to PCM
+            # For simplicity, we'll use a different approach
+            # Save to temp file and read with pydub or similar
+            return await self._convert_mp3_to_pcm(audio_data)
+            
+        except ImportError:
+            logger.warning("edge-tts not installed, falling back to simple synthesis")
+            return None
+        except Exception as e:
+            logger.error("TTS error: %s", e)
+            return None
+    
+    async def _convert_mp3_to_pcm(self, mp3_data: bytes) -> Optional[Tuple[int, NDArray]]:
+        """Convert MP3 audio to PCM format."""
+        try:
+            # Try using pydub if available
+            from pydub import AudioSegment
+            import io
+            
+            audio = AudioSegment.from_mp3(io.BytesIO(mp3_data))
+            audio = audio.set_frame_rate(SAMPLE_RATE)
+            audio = audio.set_channels(1)
+            audio = audio.set_sample_width(2)  # 16-bit
+            
+            raw_data = audio.raw_data
+            audio_array = np.frombuffer(raw_data, dtype=np.int16)
+            
+            return (SAMPLE_RATE, audio_array.reshape(1, -1))
+            
+        except ImportError:
+            logger.warning("pydub not installed, cannot convert TTS audio")
+            return None
+        except Exception as e:
+            logger.error("Audio conversion error: %s", e)
+            return None
+
+
+class OpenAITTS:
+    """Text-to-speech using OpenAI TTS API."""
+    
+    def __init__(self, voice: str = "nova"):
+        self.client = AsyncOpenAI(api_key=config.OPENAI_API_KEY)
+        self.voice = voice
+        
+    async def synthesize(self, text: str) -> Optional[Tuple[int, NDArray]]:
+        """Synthesize text to audio."""
+        try:
+            response = await self.client.audio.speech.create(
+                model="tts-1",
+                voice=self.voice,
+                input=text,
+                response_format="pcm",
+            )
+            
+            # Get raw PCM data
+            audio_data = await response.aread()
+            audio_array = np.frombuffer(audio_data, dtype=np.int16)
+            
+            # OpenAI TTS outputs at 24000 Hz
+            return (24000, audio_array.reshape(1, -1))
+            
+        except Exception as e:
+            logger.error("OpenAI TTS error: %s", e)
+            return None
+
+
+class VoiceHandler(AsyncStreamHandler):
+    """Main voice handler with ASR -> LLM -> TTS pipeline.
+    
+    This handler:
+    - Receives audio from microphone
+    - Detects speech using energy-based VAD
+    - Transcribes speech using Whisper (ASR)
+    - Generates response using Volcengine LLM (Kimi)
+    - Synthesizes response to audio using TTS
+    - Executes robot movement tools
+    """
+    
+    def __init__(
+        self,
+        deps: ToolDependencies,
+        openclaw_bridge: Optional[Any] = None,
+        gradio_mode: bool = False,
+    ):
+        """Initialize the handler.
+        
+        Args:
+            deps: Tool dependencies for robot control
+            openclaw_bridge: Bridge to OpenClaw gateway (optional)
+            gradio_mode: Whether running with Gradio UI
+        """
+        super().__init__(
+            expected_layout="mono",
+            output_sample_rate=SAMPLE_RATE,
+            input_sample_rate=SAMPLE_RATE,
+        )
+        
+        self.deps = deps
+        self.openclaw_bridge = openclaw_bridge
+        self.gradio_mode = gradio_mode
+        
+        # Output queue for audio and transcripts
+        self.output_queue: asyncio.Queue[Tuple[int, NDArray[np.int16]] | AdditionalOutputs] = asyncio.Queue()
+        
+        # Audio buffer for speech collection
+        self._audio_buffer: List[NDArray] = []
+        self._buffer_lock = asyncio.Lock()
+        
+        # Speech detection
+        self._speech_detector = SpeechDetector()
+        
+        # LLM client
+        self._llm: Optional[VolcengineLLM] = None
+        
+        # ASR client (火山引擎流式语音识别)
+        self._asr: Optional[VolcengineASRSession] = None
+        
+        # TTS client - prefer Volcengine TTS with emotion, fall back to EdgeTTS
+        self._tts: Optional[VolcengineTTSAdapter | EdgeTTS | OpenAITTS] = None
+        
+        # State
+        self._is_processing = False
+        self._stop_event = asyncio.Event()
+        self._queued_audio: Optional[NDArray] = None
+        
+        # Control flags (can be modified by web UI)
+        self.asr_enabled = True
+        self.tts_enabled = True
+        self.auto_reply_enabled = True
+        self._command_queue: asyncio.Queue[str] = asyncio.Queue()
+        
+    def copy(self) -> "VoiceHandler":
+        """Create a copy of the handler (required by fastrtc)."""
+        return VoiceHandler(self.deps, self.openclaw_bridge, self.gradio_mode)
+    
+    async def start_up(self) -> None:
+        """Initialize and start the voice handler."""
+        logger.info("Starting Voice Handler with Volcengine LLM...")
+        
+        # Initialize LLM
+        if config.LLM_PROVIDER == "volcengine":
+            self._llm = VolcengineLLM()
+            logger.info("Using Volcengine LLM with model: %s", config.VOLCENGINE_MODEL)
+        else:
+            raise ValueError(f"Unsupported LLM provider: {config.LLM_PROVIDER}")
+        
+        # Initialize ASR (火山引擎流式语音识别)
+        if config.VOLCENGINE_ASR_APP_ID and config.VOLCENGINE_ASR_ACCESS_KEY:
+            self._asr = VolcengineASRSession()
+            logger.info("Using Volcengine ASR for speech recognition")
+        else:
+            logger.warning("Volcengine ASR credentials not configured - ASR disabled")
+            logger.warning("Set VOLCENGINE_ASR_APP_ID and VOLCENGINE_ASR_ACCESS_KEY in .env")
+        
+        # Initialize TTS - try Volcengine TTS first (best quality + emotion)
+        # Fall back to EdgeTTS (free), then OpenAI TTS
+        tts_ready = False
+        if config.VOLCENGINE_TTS_APP_ID and config.VOLCENGINE_TTS_ACCESS_TOKEN:
+            try:
+                self._tts = VolcengineTTSAdapter(enable_emotion=True)
+                logger.info("Using Volcengine TTS with emotion support for text-to-speech")
+
+                # Warm up TTS with a test synthesis
+                logger.info("Warming up TTS with test synthesis...")
+                test_audio = await self._tts.synthesize("测试")
+                if test_audio:
+                    logger.info("TTS warm-up successful, audio generated")
+                    tts_ready = True
+                else:
+                    logger.warning("TTS warm-up returned no audio, will retry on first use")
+            except Exception as e:
+                logger.warning(f"Volcengine TTS initialization/warm-up failed: {e}")
+                logger.info("Falling back to Edge TTS...")
+                self._tts = None
+
+        if not tts_ready and self._tts is None:
+            try:
+                self._tts = EdgeTTS(voice="zh-CN-XiaoxiaoNeural")
+                logger.info("Using Edge TTS for text-to-speech")
+            except Exception:
+                if config.OPENAI_API_KEY and config.OPENAI_API_KEY != "sk-your-openai-key":
+                    self._tts = OpenAITTS(voice=config.OPENAI_VOICE)
+                    logger.info("Using OpenAI TTS for text-to-speech")
+                else:
+                    logger.warning("No TTS available")
+        
+        # Enable motors and move to neutral pose
+        logger.info("Initializing robot position...")
+        try:
+            self.deps.robot.enable_motors()
+            from reachy_mini.utils import create_head_pose
+            neutral = create_head_pose(0, 0, 0, 0, 0, 0, degrees=True)
+            self.deps.robot.goto_target(
+                head=neutral,
+                antennas=[0.0, 0.0],
+                duration=2.0,
+                body_yaw=0.0,
+            )
+            logger.info("Robot at neutral position")
+        except Exception as e:
+            logger.warning("Could not initialize robot position: %s", e)
+        
+        # Start movement system
+        if self.deps.movement_manager:
+            self.deps.movement_manager.start()
+        if self.deps.head_wobbler:
+            self.deps.head_wobbler.start()
+        
+        logger.info("Voice Handler ready! Speak to me...")
+        
+        # Main processing loop
+        while not self._stop_event.is_set():
+            await asyncio.sleep(0.1)
+    
+    async def _process_speech(self, audio_data: NDArray) -> None:
+        """Process captured speech audio.
+        
+        Args:
+            audio_data: Complete speech audio buffer
+        """
+        if self._is_processing:
+            logger.debug("Already processing, queuing audio...")
+            # Store audio for next round instead of dropping
+            self._queued_audio = audio_data
+            return
+            
+        self._is_processing = True
+        self.deps.movement_manager.set_processing(True)
+        
+        try:
+            # Step 1: Transcribe speech (ASR)
+            if not self.asr_enabled:
+                logger.info("ASR disabled, skipping transcription")
+                return
+                
+            if self._asr is None:
+                logger.warning("ASR not available")
+                await self._speak("抱歉，语音识别功能未配置。请检查 OpenAI API 密钥。")
+                return
+                
+            logger.info("Transcribing speech...")
+            user_text = await self._asr.transcribe(audio_data)
+            
+            if not user_text or not user_text.strip():
+                logger.info("No speech detected")
+                return
+                
+            logger.info("User said: %s", user_text)
+            
+            # Send transcript to UI
+            await self.output_queue.put(
+                AdditionalOutputs({"role": "user", "content": user_text})
+            )
+            
+            # Step 2: Get LLM response
+            logger.info("Getting LLM response...")
+            tools = self._build_tools()
+            response_text, tool_call = await self._llm.chat(user_text, tools)
+            
+            # Step 3: Handle tool calls if any
+            while tool_call:
+                tool_name = tool_call["name"]
+                tool_args = tool_call["arguments"]
+                logger.info("Tool call: %s(%s)", tool_name, tool_args[:50] if len(tool_args) > 50 else tool_args)
+                
+                # Execute tool
+                result = await dispatch_tool_call(tool_name, tool_args, self.deps)
+                logger.debug("Tool result: %s", str(result)[:100])
+                
+                # Get next response
+                response_text, tool_call = await self._llm.continue_with_tool_result(
+                    tool_name, tool_args, result
+                )
+            
+            if not response_text:
+                response_text = "我理解了。"
+            
+            logger.info("Assistant: %s", response_text[:100] if len(response_text) > 100 else response_text)
+            
+            # Send response to UI
+            await self.output_queue.put(
+                AdditionalOutputs({"role": "assistant", "content": response_text})
+            )
+            
+            # Step 4: Synthesize speech (TTS)
+            # Parse out expression from speech content
+            speech_text = self._parse_speech_text(response_text)
+            await self._speak(speech_text)
+            
+        except Exception as e:
+            logger.error("Error processing speech: %s", e, exc_info=True)
+            await self._speak("抱歉，处理时出现了错误。")
+        finally:
+            self._is_processing = False
+            self.deps.movement_manager.set_processing(False)
+            
+            # Process queued audio if any
+            if self._queued_audio is not None:
+                queued = self._queued_audio
+                self._queued_audio = None
+                logger.debug("Processing queued audio...")
+                asyncio.create_task(self._process_speech(queued))
+    
+    async def _speak(self, text: str) -> None:
+        """Synthesize and play speech.
+
+        Args:
+            text: Text to speak
+        """
+        if not self.tts_enabled:
+            logger.info("TTS disabled, skipping speech synthesis")
+            return
+
+        if self._tts is None:
+            logger.warning("TTS not available")
+            return
+
+        # Retry logic for TTS (handles connection warm-up issues)
+        max_retries = 2
+        for attempt in range(max_retries):
+            try:
+                logger.info(f"TTS: Attempting to synthesize: {text[:50]}...")
+                result = await self._tts.synthesize(text)
+                if result:
+                    sample_rate, audio_data = result
+                    logger.info(f"TTS: Got audio: {audio_data.shape}, {sample_rate}Hz, putting in output_queue")
+
+                    # Feed to head wobbler for expressive movement
+                    if self.deps.head_wobbler is not None:
+                        # Convert to base64 for wobbler (it expects the same format as before)
+                        audio_b64 = base64.b64encode(audio_data.tobytes()).decode("utf-8")
+                        self.deps.head_wobbler.feed(audio_b64)
+
+                    # Queue audio for playback
+                    await self.output_queue.put((sample_rate, audio_data))
+                    logger.info(f"TTS: Audio successfully queued, queue size: {self.output_queue.qsize()}")
+                    return  # Success, exit retry loop
+                else:
+                    logger.warning(f"TTS returned no audio (attempt {attempt + 1}/{max_retries})")
+                    if attempt < max_retries - 1:
+                        logger.info("Retrying TTS synthesis...")
+                        await asyncio.sleep(0.5)  # Brief delay before retry
+            except Exception as e:
+                logger.error(f"TTS error on attempt {attempt + 1}/{max_retries}: {e}")
+                if attempt < max_retries - 1:
+                    logger.info("Retrying TTS synthesis...")
+                    await asyncio.sleep(0.5)  # Brief delay before retry
+                else:
+                    # Last attempt failed, give up
+                    logger.error("TTS synthesis failed after all retries")
+                    raise
+    
+    def _parse_speech_text(self, response_text: str) -> str:
+        """Parse speech content from LLM response.
+        
+        Removes expression tags like [开心地眨眨眼] and returns only
+        the text that should be spoken.
+        
+        Args:
+            response_text: Full response text from LLM
+            
+        Returns:
+            Text content without expression tags
+        """
+        import re
+        
+        # Remove expression tags like [xxx]
+        text = re.sub(r'\[[^\]]+\]', '', response_text)
+        
+        # Remove multiple blank lines and trim
+        lines = [line.strip() for line in text.split('\n') if line.strip()]
+        text = ' '.join(lines)
+        
+        # Remove asterisk-enclosed actions like *xxx*
+        text = re.sub(r'\*[^*]+\*', '', text)
+        
+        # Clean up extra spaces
+        text = re.sub(r'\s+', ' ', text).strip()
+        
+        if not text:
+            # If nothing left after parsing, return original
+            return response_text
+            
+        return text
+    
+    def _build_tools(self) -> list[dict]:
+        """Build the tool list for LLM."""
+        return get_tool_specs()
+    
+    async def receive(self, frame: Tuple[int, NDArray]) -> None:
+        """Receive audio from the robot microphone.
+        
+        This implements speech detection and buffering.
+        """
+        input_sr, audio = frame
+        
+        # Handle stereo to mono conversion
+        if audio.ndim == 2:
+            if audio.shape[1] > audio.shape[0]:
+                audio = audio.T
+            if audio.shape[1] > 1:
+                audio = audio[:, 0]
+        
+        audio = audio.flatten()
+        
+        # Convert to float for processing
+        if audio.dtype == np.int16:
+            audio_float = audio.astype(np.float32) / 32768.0
+        else:
+            audio_float = audio.astype(np.float32)
+        
+        # Resample to target sample rate
+        if input_sr != SAMPLE_RATE:
+            num_samples = int(len(audio_float) * SAMPLE_RATE / input_sr)
+            audio_float = resample(audio_float, num_samples).astype(np.float32)
+            audio = (audio_float * 32767).astype(np.int16)
+        
+        # Speech detection
+        is_speaking, state_changed = self._speech_detector.process(audio)
+        
+        if state_changed:
+            if is_speaking:
+                logger.info("Speech started")
+                self.deps.movement_manager.set_listening(True)
+                # Clear any previous audio output
+                while not self.output_queue.empty():
+                    try:
+                        self.output_queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        break
+            else:
+                logger.info("Speech ended")
+                self.deps.movement_manager.set_listening(False)
+                
+                # Process collected audio
+                if self._audio_buffer:
+                    combined_audio = np.concatenate(self._audio_buffer)
+                    self._audio_buffer.clear()
+                    
+                    # Start processing in background
+                    asyncio.create_task(self._process_speech(combined_audio))
+        
+        # Buffer audio if speaking
+        if is_speaking:
+            self._audio_buffer.append(audio)
+    
+    async def emit(self) -> Tuple[int, NDArray[np.int16]] | AdditionalOutputs | None:
+        """Get the next output (audio or transcript)."""
+        return await wait_for_item(self.output_queue)
+    
+    async def inject_command(self, command: str) -> str:
+        """Inject a text command as if user said it.
+        
+        Args:
+            command: The command text to process
+            
+        Returns:
+            Response from the assistant
+        """
+        if self._llm is None:
+            return "LLM 未初始化"
+            
+        logger.info("Injected command: %s", command)
+        
+        try:
+            # Get LLM response
+            tools = self._build_tools()
+            response_text, tool_call = await self._llm.chat(command, tools)
+            
+            # Handle tool calls if any
+            while tool_call:
+                tool_name = tool_call["name"]
+                tool_args = tool_call["arguments"]
+                logger.info("Tool call: %s(%s)", tool_name, tool_args[:50] if len(tool_args) > 50 else tool_args)
+                
+                # Execute tool
+                result = await dispatch_tool_call(tool_name, tool_args, self.deps)
+                logger.debug("Tool result: %s", str(result)[:100])
+                
+                # Get next response
+                response_text, tool_call = await self._llm.continue_with_tool_result(
+                    tool_name, tool_args, result
+                )
+            
+            if not response_text:
+                response_text = "我理解了。"
+            
+            logger.info("Assistant: %s", response_text[:100] if len(response_text) > 100 else response_text)
+            
+            # Speak the response if TTS enabled
+            speech_text = self._parse_speech_text(response_text)
+            await self._speak(speech_text)
+            
+            return response_text
+            
+        except Exception as e:
+            logger.error("Error processing command: %s", e)
+            return f"处理命令时出错: {str(e)}"
+    
+    def set_asr_enabled(self, enabled: bool) -> None:
+        """Enable or disable ASR."""
+        self.asr_enabled = enabled
+        logger.info("ASR %s", "enabled" if enabled else "disabled")
+    
+    def set_tts_enabled(self, enabled: bool) -> None:
+        """Enable or disable TTS."""
+        self.tts_enabled = enabled
+        logger.info("TTS %s", "enabled" if enabled else "disabled")
+    
+    async def shutdown(self) -> None:
+        """Shutdown the handler."""
+        logger.info("Shutting down Voice Handler...")
+        self._stop_event.set()
+
+        # ASR session is self-managed, no need to close
+
+        # Stop movement system
+        if self.deps.head_wobbler:
+            self.deps.head_wobbler.stop()
+        if self.deps.movement_manager:
+            self.deps.movement_manager.stop()
+
+        # Clear queue
+        while not self.output_queue.empty():
+            try:
+                self.output_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+
+        logger.info("Voice Handler stopped")

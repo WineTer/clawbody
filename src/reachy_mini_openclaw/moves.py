@@ -1,14 +1,34 @@
-"""Movement system for expressive robot control.
+"""Movement system with sequential primary moves and additive secondary moves.
 
-This module provides a 100Hz control loop for managing robot movements,
-combining sequential primary moves (dances, emotions, head movements) with
-additive secondary moves (speech wobble, face tracking).
+Design overview
+- Primary moves (emotions, dances, goto, breathing) are mutually exclusive and run
+  sequentially.
+- Secondary moves (speech sway, face tracking) are additive offsets applied on top
+  of the current primary pose.
+- There is a single control point to the robot: `ReachyMini.set_target`.
+- The control loop runs near 100 Hz and is phase-aligned via a monotonic clock.
+- Idle behaviour starts an infinite `BreathingMove` after a short inactivity delay
+  unless listening is active.
 
-Architecture:
-- Primary moves are queued and executed sequentially
-- Secondary moves are additive offsets applied on top
-- Single control point via set_target at 100Hz
-- Automatic breathing animation when idle
+Threading model
+- A dedicated worker thread owns all real-time state and issues `set_target`
+  commands.
+- Other threads communicate via a command queue (enqueue moves, mark activity,
+  toggle listening).
+- Secondary offset producers set pending values guarded by locks; the worker
+  snaps them atomically.
+
+Units and frames
+- Secondary offsets are interpreted as metres for x/y/z and radians for
+  roll/pitch/yaw in the world frame (unless noted by `compose_world_offset`).
+- Antennas and `body_yaw` are in radians.
+- Head pose composition uses `compose_world_offset(primary_head, secondary_head)`;
+  the secondary offset must therefore be expressed in the world frame.
+
+Safety
+- Listening freezes antennas, then blends them back on unfreeze.
+- Interpolations and blends are used to avoid jumps at all times.
+- `set_target` errors are rate-limited in logs.
 
 Based on the movement systems from:
 - pollen-robotics/reachy_mini_conversation_app
@@ -34,12 +54,39 @@ from reachy_mini.utils.interpolation import compose_world_offset, linear_pose_in
 
 logger = logging.getLogger(__name__)
 
-# Configuration
-CONTROL_LOOP_FREQUENCY_HZ = 100.0
+# Configuration constants
+CONTROL_LOOP_FREQUENCY_HZ = 100.0  # Hz - Target frequency for the movement control loop
 
 # Type definitions
-FullBodyPose = Tuple[NDArray[np.float32], Tuple[float, float], float]
+FullBodyPose = Tuple[NDArray[np.float32], Tuple[float, float], float]  # (head_pose_4x4, antennas, body_yaw)
 SpeechOffsets = Tuple[float, float, float, float, float, float]
+
+
+@dataclass
+class LoopFrequencyStats:
+    """Track rolling loop frequency statistics.
+
+    Attributes:
+        mean: Running mean of loop frequency
+        m2: Running sum of squared deviations (for variance)
+        min_freq: Minimum observed frequency
+        count: Number of samples
+        last_freq: Most recent frequency
+        potential_freq: Maximum achievable frequency (computation time only)
+    """
+    mean: float = 0.0
+    m2: float = 0.0
+    min_freq: float = float("inf")
+    count: int = 0
+    last_freq: float = 0.0
+    potential_freq: float = 0.0
+
+    def reset(self) -> None:
+        """Reset accumulators while keeping the last potential frequency."""
+        self.mean = 0.0
+        self.m2 = 0.0
+        self.min_freq = float("inf")
+        self.count = 0
 
 
 class BreathingMove(Move):
@@ -108,6 +155,163 @@ class BreathingMove(Move):
             antennas = np.array([antenna_sway, -antenna_sway], dtype=np.float64)
             
         return (head_pose, antennas, 0.0)
+
+
+class DanceQueueMove(Move):
+    """Wrapper for dance moves from reachy_mini_dances_library.
+    
+    This allows dance moves to work with the movement queue system.
+    """
+    
+    def __init__(self, move_name: str):
+        """Initialize a DanceQueueMove.
+        
+        Args:
+            move_name: Name of the dance move from the library
+        """
+        from reachy_mini_dances_library.dance_move import DanceMove
+        self.dance_move = DanceMove(move_name)
+        self.move_name = move_name
+        
+    @property
+    def duration(self) -> float:
+        """Duration property required by Move interface."""
+        return float(self.dance_move.duration)
+        
+    def evaluate(self, t: float) -> tuple:
+        """Evaluate dance move at time t."""
+        try:
+            head_pose, antennas, body_yaw = self.dance_move.evaluate(t)
+            
+            # Convert to numpy array if antennas is tuple
+            if isinstance(antennas, tuple):
+                antennas = np.array([antennas[0], antennas[1]])
+                
+            return (head_pose, antennas, body_yaw)
+        except Exception as e:
+            logger.error(f"Error evaluating dance move '{self.move_name}' at t={t}: {e}")
+            # Return neutral pose on error
+            neutral_head_pose = create_head_pose(0, 0, 0, 0, 0, 0, degrees=True)
+            return (neutral_head_pose, np.array([0.0, 0.0], dtype=np.float64), 0.0)
+
+
+class EmotionQueueMove(Move):
+    """Wrapper for emotion moves from pollen-robotics/reachy-mini-emotions-library.
+    
+    This allows pre-recorded emotion moves to work with the movement queue system.
+    """
+    
+    def __init__(self, emotion_name: str, recorded_moves=None):
+        """Initialize an EmotionQueueMove.
+        
+        Args:
+            emotion_name: Name of the emotion to play
+            recorded_moves: RecordedMoves instance (optional, will create if not provided)
+        """
+        if recorded_moves is None:
+            from reachy_mini.motion.recorded_move import RecordedMoves
+            recorded_moves = RecordedMoves("pollen-robotics/reachy-mini-emotions-library")
+        
+        self.emotion_move = recorded_moves.get(emotion_name)
+        self.emotion_name = emotion_name
+        
+    @property
+    def duration(self) -> float:
+        """Duration property required by Move interface."""
+        return float(self.emotion_move.duration)
+        
+    def evaluate(self, t: float) -> tuple:
+        """Evaluate emotion move at time t."""
+        try:
+            head_pose, antennas, body_yaw = self.emotion_move.evaluate(t)
+            
+            # Convert to numpy array if antennas is tuple
+            if isinstance(antennas, tuple):
+                antennas = np.array([antennas[0], antennas[1]])
+                
+            return (head_pose, antennas, body_yaw)
+        except Exception as e:
+            logger.error(f"Error evaluating emotion '{self.emotion_name}' at t={t}: {e}")
+            # Return neutral pose on error
+            neutral_head_pose = create_head_pose(0, 0, 0, 0, 0, 0, degrees=True)
+            return (neutral_head_pose, np.array([0.0, 0.0], dtype=np.float64), 0.0)
+
+
+class GotoQueueMove(Move):
+    """Wrapper for goto moves to work with the movement queue system.
+    
+    Provides smooth interpolation from start to target pose.
+    """
+    
+    def __init__(
+        self,
+        target_head_pose: NDArray[np.float32],
+        start_head_pose: NDArray[np.float32] | None = None,
+        target_antennas: Tuple[float, float] = (0, 0),
+        start_antennas: Tuple[float, float] | None = None,
+        target_body_yaw: float = 0,
+        start_body_yaw: float | None = None,
+        duration: float = 1.0,
+    ):
+        """Initialize a GotoQueueMove.
+        
+        Args:
+            target_head_pose: Target head pose
+            start_head_pose: Starting head pose (uses neutral if None)
+            target_antennas: Target antenna positions
+            start_antennas: Starting antenna positions
+            target_body_yaw: Target body yaw angle
+            start_body_yaw: Starting body yaw angle
+            duration: Move duration in seconds
+        """
+        self._duration = duration
+        self.target_head_pose = target_head_pose
+        self.start_head_pose = start_head_pose
+        self.target_antennas = target_antennas
+        self.start_antennas = start_antennas or (0, 0)
+        self.target_body_yaw = target_body_yaw
+        self.start_body_yaw = start_body_yaw or 0
+        
+    @property
+    def duration(self) -> float:
+        """Duration property required by Move interface."""
+        return self._duration
+        
+    def evaluate(self, t: float) -> tuple:
+        """Evaluate goto move at time t using linear interpolation."""
+        try:
+            # Clamp t to [0, 1] for interpolation
+            t_clamped = max(0, min(1, t / self._duration))
+            
+            # Use start pose if available, otherwise neutral
+            if self.start_head_pose is not None:
+                start_pose = self.start_head_pose
+            else:
+                start_pose = create_head_pose(0, 0, 0, 0, 0, 0, degrees=True)
+                
+            # Interpolate head pose
+            head_pose = linear_pose_interpolation(start_pose, self.target_head_pose, t_clamped)
+            
+            # Interpolate antennas - return as numpy array
+            antennas = np.array(
+                [
+                    self.start_antennas[0] + (self.target_antennas[0] - self.start_antennas[0]) * t_clamped,
+                    self.start_antennas[1] + (self.target_antennas[1] - self.start_antennas[1]) * t_clamped,
+                ],
+                dtype=np.float64,
+            )
+            
+            # Interpolate body yaw
+            body_yaw = self.start_body_yaw + (self.target_body_yaw - self.start_body_yaw) * t_clamped
+            
+            return (head_pose, antennas, body_yaw)
+            
+        except Exception as e:
+            logger.error(f"Error evaluating goto move at t={t}: {e}")
+            # Return target pose on error
+            target_head_pose_f64 = self.target_head_pose.astype(np.float64)
+            target_antennas_array = np.array([self.target_antennas[0], self.target_antennas[1]], dtype=np.float64)
+            return (target_head_pose_f64, target_antennas_array, self.target_body_yaw)
 
 
 class HeadLookMove(Move):
@@ -234,60 +438,64 @@ class MovementManager:
         camera_worker: Any = None,
     ):
         """Initialize movement manager.
-        
+
         Args:
             current_robot: Connected ReachyMini instance
             camera_worker: Optional camera worker for face tracking
         """
         self.current_robot = current_robot
         self.camera_worker = camera_worker
-        
+
+        # Single timing source for durations
         self._now = time.monotonic
+
+        # Movement state
         self.state = MovementState()
         self.state.last_activity_time = self._now()
-        
-        # Initialize neutral pose
-        neutral = create_head_pose(0, 0, 0, 0, 0, 0, degrees=True)
-        self.state.last_primary_pose = (neutral, (0.0, 0.0), 0.0)
-        
-        # Move queue
+        neutral_pose = create_head_pose(0, 0, 0, 0, 0, 0, degrees=True)
+        self.state.last_primary_pose = (neutral_pose, (0.0, 0.0), 0.0)
+
+        # Move queue (primary moves)
         self.move_queue: deque[Move] = deque()
-        
+
         # Configuration
-        self.idle_inactivity_delay = 0.3  # seconds before breathing starts
+        self.idle_inactivity_delay = 0.3  # seconds
         self.target_frequency = CONTROL_LOOP_FREQUENCY_HZ
         self.target_period = 1.0 / self.target_frequency
-        
-        # Thread state
+
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._is_listening = False
-        self._breathing_active = False
-        
-        # Last commanded pose for smooth transitions
-        self._last_commanded_pose = clone_pose(self.state.last_primary_pose)
-        self._listening_antennas = self._last_commanded_pose[1]
+        self._last_commanded_pose: FullBodyPose = clone_pose(self.state.last_primary_pose)
+        self._listening_antennas: Tuple[float, float] = self._last_commanded_pose[1]
         self._antenna_unfreeze_blend = 1.0
-        self._antenna_blend_duration = 0.4
-        
-        # Cross-thread communication
-        self._command_queue: Queue[Tuple[str, Any]] = Queue()
-        
-        # Speech offsets (thread-safe)
-        self._speech_lock = threading.Lock()
+        self._antenna_blend_duration = 0.4  # seconds to blend back after listening
+        self._last_listening_blend_time = self._now()
+        self._breathing_active = False  # true when breathing move is running or queued
+        self._listening_debounce_s = 0.15
+        self._last_listening_toggle_time = self._now()
+        self._last_set_target_err = 0.0
+        self._set_target_err_interval = 1.0  # seconds between error logs
+        self._set_target_err_suppressed = 0
+
+        # Cross-thread signalling
+        self._command_queue: "Queue[Tuple[str, Any]]" = Queue()
+        self._speech_offsets_lock = threading.Lock()
         self._pending_speech_offsets: SpeechOffsets = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-        self._speech_dirty = False
-        
+        self._speech_offsets_dirty = False
+
+        self._shared_state_lock = threading.Lock()
+        self._shared_last_activity_time = self.state.last_activity_time
+        self._shared_is_listening = self._is_listening
+        self._status_lock = threading.Lock()
+        self._freq_stats = LoopFrequencyStats()
+        self._freq_snapshot = LoopFrequencyStats()
+
         # Processing/thinking animation state
         self._processing = False
         self._processing_start_time = 0.0
         self._thinking_amplitude = 0.0  # 0..1 envelope for smooth fade in/out
         self._thinking_antenna_offsets: Tuple[float, float] = (0.0, 0.0)
-        
-        # Shared state lock
-        self._shared_lock = threading.Lock()
-        self._shared_last_activity = self.state.last_activity_time
-        self._shared_is_listening = False
         
     def queue_move(self, move: Move) -> None:
         """Queue a primary move. Thread-safe."""
@@ -298,13 +506,36 @@ class MovementManager:
         self._command_queue.put(("clear_queue", None))
         
     def set_speech_offsets(self, offsets: SpeechOffsets) -> None:
-        """Update speech-driven offsets. Thread-safe."""
-        with self._speech_lock:
+        """Update speech-induced secondary offsets (x, y, z, roll, pitch, yaw).
+
+        Offsets are interpreted as metres for translation and radians for
+        rotation in the world frame. Thread-safe via a pending snapshot.
+        """
+        with self._speech_offsets_lock:
             self._pending_speech_offsets = offsets
-            self._speech_dirty = True
-            
+            self._speech_offsets_dirty = True
+
+    def set_moving_state(self, duration: float) -> None:
+        """Mark the robot as actively moving for the provided duration.
+
+        Legacy hook used by goto helpers to keep inactivity and breathing logic
+        aware of manual motions. Thread-safe via the command queue.
+        """
+        self._command_queue.put(("set_moving_state", duration))
+
     def set_listening(self, listening: bool) -> None:
-        """Set listening state (freezes antennas). Thread-safe."""
+        """Enable or disable listening mode without touching shared state directly.
+
+        While listening:
+        - Antenna positions are frozen at the last commanded values.
+        - Blending is reset so that upon unfreezing the antennas return smoothly.
+        - Idle breathing is suppressed.
+
+        Thread-safe: the change is posted to the worker command queue.
+        """
+        with self._shared_state_lock:
+            if self._shared_is_listening == listening:
+                return
         self._command_queue.put(("set_listening", listening))
         
     def set_processing(self, processing: bool) -> None:
@@ -317,28 +548,38 @@ class MovementManager:
         self._command_queue.put(("set_processing", processing))
         
     def is_idle(self) -> bool:
-        """Check if robot has been idle. Thread-safe."""
-        with self._shared_lock:
-            if self._shared_is_listening:
-                return False
-            return self._now() - self._shared_last_activity >= self.idle_inactivity_delay
+        """Return True when the robot has been inactive longer than the idle delay."""
+        with self._shared_state_lock:
+            last_activity = self._shared_last_activity_time
+            listening = self._shared_is_listening
+
+        if listening:
+            return False
+
+        return self._now() - last_activity >= self.idle_inactivity_delay
             
     def _poll_signals(self, current_time: float) -> None:
-        """Process queued commands and pending offsets."""
-        # Apply speech offsets
-        with self._speech_lock:
-            if self._speech_dirty:
-                self.state.speech_offsets = self._pending_speech_offsets
-                self._speech_dirty = False
-                self.state.update_activity()
-                
-        # Process commands
+        """Apply queued commands and pending offset updates."""
+        self._apply_pending_offsets()
+
         while True:
             try:
-                cmd, payload = self._command_queue.get_nowait()
+                command, payload = self._command_queue.get_nowait()
             except Empty:
                 break
-            self._handle_command(cmd, payload, current_time)
+            self._handle_command(command, payload, current_time)
+
+    def _apply_pending_offsets(self) -> None:
+        """Apply the most recent speech offset updates."""
+        speech_offsets: SpeechOffsets | None = None
+        with self._speech_offsets_lock:
+            if self._speech_offsets_dirty:
+                speech_offsets = self._pending_speech_offsets
+                self._speech_offsets_dirty = False
+
+        if speech_offsets is not None:
+            self.state.speech_offsets = speech_offsets
+            self.state.update_activity()
             
     def _update_face_tracking(self, current_time: float) -> None:
         """Get face tracking offsets from camera worker thread."""
@@ -393,30 +634,66 @@ class MovementManager:
         right_ant = amp * np.deg2rad(20) * np.sin(2 * np.pi * 0.4 * t + 1.2)
         self._thinking_antenna_offsets = (left_ant, right_ant)
         
-    def _handle_command(self, cmd: str, payload: Any, current_time: float) -> None:
-        """Handle a single command."""
-        if cmd == "queue_move":
+    def _handle_command(self, command: str, payload: Any, current_time: float) -> None:
+        """Handle a single cross-thread command."""
+        if command == "queue_move":
             if isinstance(payload, Move):
                 self.move_queue.append(payload)
                 self.state.update_activity()
-                logger.debug("Queued move, queue size: %d", len(self.move_queue))
-        elif cmd == "clear_queue":
+                duration = getattr(payload, "duration", None)
+                if duration is not None:
+                    try:
+                        duration_str = f"{float(duration):.2f}"
+                    except (TypeError, ValueError):
+                        duration_str = str(duration)
+                else:
+                    duration_str = "?"
+                logger.debug(
+                    "Queued move with duration %ss, queue size: %s",
+                    duration_str,
+                    len(self.move_queue),
+                )
+            else:
+                logger.warning("Ignored queue_move command with invalid payload: %s", payload)
+        elif command == "clear_queue":
             self.move_queue.clear()
             self.state.current_move = None
             self.state.move_start_time = None
             self._breathing_active = False
-            logger.info("Cleared move queue")
-        elif cmd == "set_listening":
-            desired = bool(payload)
-            if self._is_listening != desired:
-                self._is_listening = desired
-                if desired:
-                    self._listening_antennas = self._last_commanded_pose[1]
-                    self._antenna_unfreeze_blend = 0.0
-                else:
-                    self._antenna_unfreeze_blend = 0.0
-                self.state.update_activity()
-        elif cmd == "set_processing":
+            logger.info("Cleared move queue and stopped current move")
+        elif command == "set_moving_state":
+            try:
+                duration = float(payload)
+            except (TypeError, ValueError):
+                logger.warning("Invalid moving state duration: %s", payload)
+                return
+            self.state.update_activity()
+        elif command == "mark_activity":
+            self.state.update_activity()
+        elif command == "set_listening":
+            desired_state = bool(payload)
+            now = self._now()
+            if now - self._last_listening_toggle_time < self._listening_debounce_s:
+                return
+            self._last_listening_toggle_time = now
+
+            if self._is_listening == desired_state:
+                return
+
+            self._is_listening = desired_state
+            self._last_listening_blend_time = now
+            if desired_state:
+                # Freeze: snapshot current commanded antennas and reset blend
+                self._listening_antennas = (
+                    float(self._last_commanded_pose[1][0]),
+                    float(self._last_commanded_pose[1][1]),
+                )
+                self._antenna_unfreeze_blend = 0.0
+            else:
+                # Unfreeze: restart blending from frozen pose
+                self._antenna_unfreeze_blend = 0.0
+            self.state.update_activity()
+        elif command == "set_processing":
             desired = bool(payload)
             if desired and not self._processing:
                 self._processing = True
@@ -433,6 +710,8 @@ class MovementManager:
                 # Amplitude will decay smoothly in _update_thinking_offsets
                 self.state.update_activity()
                 logger.debug("Processing ended - thinking animation decaying")
+        else:
+            logger.warning("Unknown command received by MovementManager: %s", command)
                 
     def _manage_move_queue(self, current_time: float) -> None:
         """Advance the move queue."""
@@ -543,25 +822,87 @@ class MovementManager:
         )
         
     def _issue_command(self, head: NDArray, antennas: Tuple[float, float], body_yaw: float) -> None:
-        """Send command to robot."""
+        """Send the fused pose to the robot with throttled error logging."""
         try:
             self.current_robot.set_target(head=head, antennas=antennas, body_yaw=body_yaw)
-            self._last_commanded_pose = (head.copy(), antennas, body_yaw)
         except Exception as e:
-            logger.debug("set_target failed: %s", e)
+            now = self._now()
+            if now - self._last_set_target_err >= self._set_target_err_interval:
+                msg = f"Failed to set robot target: {e}"
+                if self._set_target_err_suppressed:
+                    msg += f" (suppressed {self._set_target_err_suppressed} repeats)"
+                    self._set_target_err_suppressed = 0
+                logger.error(msg)
+                self._last_set_target_err = now
+            else:
+                self._set_target_err_suppressed += 1
+        else:
+            with self._status_lock:
+                self._last_commanded_pose = clone_pose((head, antennas, body_yaw))
             
     def _publish_shared_state(self) -> None:
-        """Update shared state for external queries."""
-        with self._shared_lock:
-            self._shared_last_activity = self.state.last_activity_time
+        """Expose idle-related state for external threads."""
+        with self._shared_state_lock:
+            self._shared_last_activity_time = self.state.last_activity_time
             self._shared_is_listening = self._is_listening
             
+    def _update_frequency_stats(
+        self, loop_start: float, prev_loop_start: float, stats: LoopFrequencyStats,
+    ) -> LoopFrequencyStats:
+        """Update frequency statistics based on the current loop start time."""
+        period = loop_start - prev_loop_start
+        if period > 0:
+            stats.last_freq = 1.0 / period
+            stats.count += 1
+            delta = stats.last_freq - stats.mean
+            stats.mean += delta / stats.count
+            stats.m2 += delta * (stats.last_freq - stats.mean)
+            stats.min_freq = min(stats.min_freq, stats.last_freq)
+        return stats
+
+    def _schedule_next_tick(self, loop_start: float, stats: LoopFrequencyStats) -> Tuple[float, LoopFrequencyStats]:
+        """Compute sleep time to maintain target frequency and update potential freq."""
+        computation_time = self._now() - loop_start
+        stats.potential_freq = 1.0 / computation_time if computation_time > 0 else float("inf")
+        sleep_time = max(0.0, self.target_period - computation_time)
+        return sleep_time, stats
+
+    def _record_frequency_snapshot(self, stats: LoopFrequencyStats) -> None:
+        """Store a thread-safe snapshot of current frequency statistics."""
+        with self._status_lock:
+            self._freq_snapshot = LoopFrequencyStats(
+                mean=stats.mean,
+                m2=stats.m2,
+                min_freq=stats.min_freq,
+                count=stats.count,
+                last_freq=stats.last_freq,
+                potential_freq=stats.potential_freq,
+            )
+
+    def _maybe_log_frequency(self, loop_count: int, print_interval_loops: int, stats: LoopFrequencyStats) -> None:
+        """Emit frequency telemetry when enough loops have elapsed."""
+        if loop_count % print_interval_loops != 0 or stats.count == 0:
+            return
+
+        variance = stats.m2 / stats.count if stats.count > 0 else 0.0
+        lowest = stats.min_freq if stats.min_freq != float("inf") else 0.0
+        logger.debug(
+            "Loop freq - avg: %.2fHz, variance: %.4f, min: %.2fHz, last: %.2fHz, potential: %.2fHz, target: %.1fHz",
+            stats.mean,
+            variance,
+            lowest,
+            stats.last_freq,
+            stats.potential_freq,
+            self.target_frequency,
+        )
+        stats.reset()
+
     def start(self) -> None:
         """Start the control loop thread."""
         if self._thread is not None and self._thread.is_alive():
             logger.warning("MovementManager already running")
             return
-            
+
         self._stop_event.clear()
         self._thread = threading.Thread(target=self._run_loop, daemon=True)
         self._thread.start()
@@ -595,45 +936,72 @@ class MovementManager:
     def _run_loop(self) -> None:
         """Main control loop at 100Hz."""
         logger.debug("Starting 100Hz control loop")
-        
+
+        loop_count = 0
+        prev_loop_start = self._now()
+        print_interval_loops = max(1, int(self.target_frequency * 2))
+        freq_stats = self._freq_stats
+
         while not self._stop_event.is_set():
             loop_start = self._now()
-            
-            # Process signals
+            loop_count += 1
+
+            if loop_count > 1:
+                freq_stats = self._update_frequency_stats(loop_start, prev_loop_start, freq_stats)
+            prev_loop_start = loop_start
+
+            # 1) Poll external commands and apply pending offsets (atomic snapshot)
             self._poll_signals(loop_start)
-            
-            # Manage moves
+
+            # 2) Manage the primary move queue (start new move, end finished move, breathing)
             self._manage_move_queue(loop_start)
             self._manage_breathing(loop_start)
-            
-            # Update face tracking offsets from camera worker
+
+            # 3) Update vision-based secondary offsets
             self._update_face_tracking(loop_start)
-            
-            # Update thinking animation offsets
+
+            # 4) Update thinking animation offsets
             self._update_thinking_offsets(loop_start)
-            
-            # Compose pose
+
+            # 5) Build primary and secondary full-body poses, then fuse them
             head, antennas, body_yaw = self._compose_pose(loop_start)
-            
-            # Blend antennas for listening
+
+            # 6) Apply listening antenna freeze or blend-back
             antennas = self._blend_antennas(antennas)
-            
-            # Send to robot
+
+            # 7) Single set_target call - the only control point
             self._issue_command(head, antennas, body_yaw)
-            
-            # Update shared state
+
+            # 8) Adaptive sleep to align to next tick, then publish shared state
+            sleep_time, freq_stats = self._schedule_next_tick(loop_start, freq_stats)
             self._publish_shared_state()
-            
-            # Maintain timing
-            elapsed = self._now() - loop_start
-            sleep_time = max(0.0, self.target_period - elapsed)
+            self._record_frequency_snapshot(freq_stats)
+
+            # 9) Periodic telemetry on loop frequency
+            self._maybe_log_frequency(loop_count, print_interval_loops, freq_stats)
+
             if sleep_time > 0:
                 time.sleep(sleep_time)
-                
+
         logger.debug("Control loop stopped")
         
     def get_status(self) -> Dict[str, Any]:
-        """Get current status for debugging."""
+        """Return a lightweight status snapshot for observability."""
+        with self._status_lock:
+            pose_snapshot = clone_pose(self._last_commanded_pose)
+            freq_snapshot = LoopFrequencyStats(
+                mean=self._freq_snapshot.mean,
+                m2=self._freq_snapshot.m2,
+                min_freq=self._freq_snapshot.min_freq,
+                count=self._freq_snapshot.count,
+                last_freq=self._freq_snapshot.last_freq,
+                potential_freq=self._freq_snapshot.potential_freq,
+            )
+
+        head_matrix = pose_snapshot[0].tolist() if pose_snapshot else None
+        antennas = pose_snapshot[1] if pose_snapshot else None
+        body_yaw = pose_snapshot[2] if pose_snapshot else None
+
         return {
             "queue_size": len(self.move_queue),
             "is_listening": self._is_listening,
@@ -641,8 +1009,15 @@ class MovementManager:
             "processing": self._processing,
             "thinking_amplitude": round(self._thinking_amplitude, 3),
             "last_commanded_pose": {
-                "head": self._last_commanded_pose[0].tolist(),
-                "antennas": self._last_commanded_pose[1],
-                "body_yaw": self._last_commanded_pose[2],
+                "head": head_matrix,
+                "antennas": antennas,
+                "body_yaw": body_yaw,
+            },
+            "loop_frequency": {
+                "last": freq_snapshot.last_freq,
+                "mean": freq_snapshot.mean,
+                "min": freq_snapshot.min_freq,
+                "potential": freq_snapshot.potential_freq,
+                "samples": freq_snapshot.count,
             },
         }

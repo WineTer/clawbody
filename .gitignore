@@ -59,4 +59,20 @@ dmypy.json
 Thumbs.db
 
 # Package manager
-uv.lock
+# uv.lock  # Uncomment if you don't want to commit the lock file
+
+# Claude Code
+.claude/settings.local.json
+
+# Test scripts and temporary files
+test_*.py
+test_*.sh
+check_robot.bat
+custom_voices.json
+search_result.txt
+nul
+
+# Subprojects and unrelated code
+decoration-ai/
+sauc_python/
+reachy_mini_conversation_app/

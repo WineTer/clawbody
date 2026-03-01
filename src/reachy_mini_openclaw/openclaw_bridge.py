@@ -135,11 +135,19 @@ class OpenClawBridge:
             "set" if self.gateway_token else "not set",
         )
         try:
+            # Set Origin header for OpenClaw gateway validation
+            # Extract origin from gateway URL
+            origin_url = self.gateway_url.replace('ws://', 'http://').replace('wss://', 'https://')
+            additional_headers = {
+                "Origin": origin_url
+            }
+
             self._ws = await websockets.connect(
                 self.gateway_url,
                 ping_interval=20,
                 ping_timeout=30,
                 close_timeout=5,
+                additional_headers=additional_headers,
             )
 
             # 1. Receive challenge

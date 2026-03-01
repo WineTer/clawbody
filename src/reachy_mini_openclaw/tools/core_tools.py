@@ -24,6 +24,57 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+# Initialize emotion library (from conversation_app)
+try:
+    from reachy_mini.motion.recorded_move import RecordedMoves
+    RECORDED_MOVES = RecordedMoves("pollen-robotics/reachy-mini-emotions-library")
+    EMOTION_LIBRARY_AVAILABLE = True
+    logger.info("Emotion library loaded from pollen-robotics/reachy-mini-emotions-library")
+except ImportError as e:
+    logger.warning(f"Emotion library not available: {e}")
+    RECORDED_MOVES = None
+    EMOTION_LIBRARY_AVAILABLE = False
+except Exception as e:
+    logger.warning(f"Failed to load emotion library: {e}")
+    RECORDED_MOVES = None
+    EMOTION_LIBRARY_AVAILABLE = False
+
+
+# Initialize dance library (from conversation_app)
+try:
+    from reachy_mini_dances_library.collection.dance import AVAILABLE_MOVES
+    DANCE_LIBRARY_AVAILABLE = True
+    logger.info(f"Dance library loaded with {len(AVAILABLE_MOVES)} moves")
+except ImportError as e:
+    logger.warning(f"Dance library not available: {e}")
+    AVAILABLE_MOVES = {}
+    DANCE_LIBRARY_AVAILABLE = False
+except Exception as e:
+    logger.warning(f"Failed to load dance library: {e}")
+    AVAILABLE_MOVES = {}
+    DANCE_LIBRARY_AVAILABLE = False
+
+
+def get_available_emotions() -> list[str]:
+    """Get list of available emotions from the library."""
+    if not EMOTION_LIBRARY_AVAILABLE or RECORDED_MOVES is None:
+        return ["happy", "sad", "surprised", "curious", "thinking", "confused", "excited"]
+    try:
+        return RECORDED_MOVES.list_moves()
+    except Exception:
+        return ["happy", "sad", "surprised", "curious", "thinking", "confused", "excited"]
+
+
+def get_available_dances() -> list[str]:
+    """Get list of available dance moves."""
+    if not DANCE_LIBRARY_AVAILABLE:
+        return ["happy", "excited", "wave", "nod", "shake", "bounce"]
+    try:
+        return list(AVAILABLE_MOVES.keys())
+    except Exception:
+        return ["happy", "excited", "wave", "nod", "shake", "bounce"]
+
+
 @dataclass
 class ToolDependencies:
     """Dependencies required by tools.
@@ -39,99 +90,183 @@ class ToolDependencies:
     vision_manager: Optional[Any] = None  # Local vision processor (SmolVLM2)
 
 
-# Tool specifications in OpenAI format
+# Tool specifications in OpenAI format (with nested function structure)
 TOOL_SPECS = [
     {
         "type": "function",
-        "name": "look",
-        "description": "Move the robot's head to look in a specific direction. Use this to direct attention or emphasize a point.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "direction": {
-                    "type": "string",
-                    "enum": ["left", "right", "up", "down", "front"],
-                    "description": "The direction to look. 'front' returns to neutral position."
-                }
-            },
-            "required": ["direction"]
+        "function": {
+            "name": "look",
+            "description": "Move the robot's head to look in a specific direction. Use this to direct attention or emphasize a point.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "direction": {
+                        "type": "string",
+                        "enum": ["left", "right", "up", "down", "front"],
+                        "description": "The direction to look. 'front' returns to neutral position."
+                    }
+                },
+                "required": ["direction"]
+            }
         }
     },
     {
         "type": "function",
-        "name": "camera",
-        "description": "Capture an image from the robot's camera to see what's in front of you. Use this when asked about your surroundings or to identify objects/people.",
-        "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": []
+        "function": {
+            "name": "camera",
+            "description": "Capture an image from the robot's camera to see what's in front of you. Use this when asked about your surroundings or to identify objects/people.",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
         }
     },
     {
         "type": "function",
-        "name": "face_tracking",
-        "description": "Enable or disable face tracking. When enabled, the robot will automatically look at detected faces.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "enabled": {
-                    "type": "boolean",
-                    "description": "True to enable face tracking, False to disable"
-                }
-            },
-            "required": ["enabled"]
+        "function": {
+            "name": "face_tracking",
+            "description": "Enable or disable face tracking. When enabled, the robot will automatically look at detected faces.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "enabled": {
+                        "type": "boolean",
+                        "description": "True to enable face tracking, False to disable"
+                    }
+                },
+                "required": ["enabled"]
+            }
         }
     },
     {
         "type": "function",
-        "name": "dance",
-        "description": "Perform a dance animation. Use this to express joy, celebrate, or entertain.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "dance_name": {
-                    "type": "string",
-                    "enum": ["happy", "excited", "wave", "nod", "shake", "bounce"],
-                    "description": "The dance to perform"
-                }
-            },
-            "required": ["dance_name"]
+        "function": {
+            "name": "dance",
+            "description": "Perform a dance animation. Use this to express joy, celebrate, or entertain.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "dance_name": {
+                        "type": "string",
+                        "description": "The dance to perform. Options include: random (for random dance), or specific moves like: simple_nod, head_tilt_roll, side_to_side_sway, dizzy_spin, stumble_and_recover, interwoven_spirals, sharp_side_tilt, side_peekaboo, yeah_nod, uh_huh_tilt, neck_recoil, chin_lead, groovy_sway_and_roll, chicken_peck, side_glance_flick, polyrhythm_combo, grid_snap, pendulum_swing, jackson_square"
+                    }
+                },
+                "required": ["dance_name"]
+            }
         }
     },
     {
         "type": "function",
-        "name": "emotion",
-        "description": "Express an emotion through movement. Use this to show reactions and feelings.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "emotion_name": {
-                    "type": "string",
-                    "enum": ["happy", "sad", "surprised", "curious", "thinking", "confused", "excited"],
-                    "description": "The emotion to express"
-                }
-            },
-            "required": ["emotion_name"]
+        "function": {
+            "name": "emotion",
+            "description": "Express an emotion through movement. Use this to show reactions and feelings.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "emotion_name": {
+                        "type": "string",
+                        "description": "The emotion to express. Available emotions (81 total): Positive/Happy: cheerful1, enthusiastic1, enthusiastic2, laughing1, laughing2, proud1, proud2, proud3, grateful1, helpful1, helpful2, success1, success2, loving1, welcoming1, welcoming2, dance1, dance2, dance3. Attentive: attentive1, attentive2, understanding1, understanding2. Thinking: curious1, thoughtful1, thoughtful2, inquiring1, inquiring2, inquiring3. Confused: confused1, lost1, uncertain1, incomprehensible2. Negative/Sad: sad1, sad2, downcast1, bored1, bored2, tired1, exhausted1, sleep1, lonely1, resigned1, no_sad1. Fear/Anxiety: fear1, scared1, anxious1, frustrated1, impatient1, impatient2, irritated1, irritated2, furious1, rage1. Agreement: yes1, yes_sad1, no1, no_excited1, no_sad1. Surprise: amazed1, surprised1, surprised2, oops1, oops2. Social: come1, go_away1, calming1, serenity1, relief1, relief2, shy1, disgusted1, displeased1, displeased2, contempt1, indifferent1, reprimand1, reprimand2, reprimand3. Special: dying1, electric1, uncertain1, impatient1, impatient2. Use specific emotion names (e.g., 'tired1' not 'tired')."
+                    }
+                },
+                "required": ["emotion_name"]
+            }
         }
     },
     {
         "type": "function",
-        "name": "stop_moves",
-        "description": "Stop all current movements and clear the movement queue.",
-        "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": []
+        "function": {
+            "name": "stop_moves",
+            "description": "Stop all current movements and clear the movement queue.",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
         }
     },
     {
         "type": "function",
-        "name": "idle",
-        "description": "Do nothing and remain idle. Use this when you want to stay still.",
-        "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": []
+        "function": {
+            "name": "idle",
+            "description": "Do nothing and remain idle. Use this when you want to stay still.",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "turn_body",
+            "description": "Turn the robot's body to the left or right. Use this to change the direction the robot is facing.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "direction": {
+                        "type": "string",
+                        "enum": ["left", "right", "front"],
+                        "description": "The direction to turn the body. 'front' returns to center position."
+                    }
+                },
+                "required": ["direction"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "antennas",
+            "description": "Move the robot's antennas (the two appendages on top of the head). Use this to express emotions through antenna movement.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "left": {
+                        "type": "number",
+                        "description": "Left antenna position (-45 to 45 degrees). Positive = outward, negative = inward.",
+                        "minimum": -45,
+                        "maximum": 45
+                    },
+                    "right": {
+                        "type": "number",
+                        "description": "Right antenna position (-45 to 45 degrees). Positive = outward, negative = inward.",
+                        "minimum": -45,
+                        "maximum": 45
+                    }
+                },
+                "required": ["left", "right"]
+            }
+        }
+    },
+    # Web search tool
+    {
+        "type": "function",
+        "function": {
+            "name": "web_search",
+            "description": (
+                "搜索互联网获取最新信息。当你需要回答关于时事、新闻、最新技术、"
+                "天气、体育比分等需要最新数据的问题时使用此工具。"
+                "可以搜索事实、定义、解释等。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "搜索查询字符串，描述你想要搜索的内容"
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "description": "返回的最大结果数量（默认5，范围1-10）",
+                        "default": 5,
+                        "minimum": 1,
+                        "maximum": 10
+                    }
+                },
+                "required": ["query"]
+            }
         }
     },
 ]
@@ -174,6 +309,9 @@ async def dispatch_tool_call(
         "emotion": _handle_emotion,
         "stop_moves": _handle_stop_moves,
         "idle": _handle_idle,
+        "turn_body": _handle_turn_body,
+        "antennas": _handle_antennas,
+        "web_search": _handle_web_search,
     }
     
     handler = handlers.get(tool_name)
@@ -309,63 +447,84 @@ async def _handle_face_tracking(args: dict, deps: ToolDependencies) -> dict:
 
 
 async def _handle_dance(args: dict, deps: ToolDependencies) -> dict:
-    """Handle dance tool."""
+    """Handle dance tool using DanceQueueMove from conversation_app approach."""
+    from reachy_mini_openclaw.moves import DanceQueueMove
+    
     dance_name = args.get("dance_name", "happy")
     
-    try:
-        # Try to use dance library if available
-        from reachy_mini_dances_library import dances
-        
-        if hasattr(dances, dance_name):
-            dance_class = getattr(dances, dance_name)
-            dance_move = dance_class()
-            deps.movement_manager.queue_move(dance_move)
-            return {"status": "success", "dance": dance_name}
-        else:
-            # Fallback to simple head movement
-            return await _handle_emotion({"emotion_name": dance_name}, deps)
-    except ImportError:
-        # No dance library, use emotion as fallback
-        return await _handle_emotion({"emotion_name": dance_name}, deps)
-    except Exception as e:
-        return {"error": str(e)}
-
-
-async def _handle_emotion(args: dict, deps: ToolDependencies) -> dict:
-    """Handle emotion expression."""
-    from reachy_mini_openclaw.moves import HeadLookMove
-    
-    emotion_name = args.get("emotion_name", "happy")
-    
-    # Map emotions to simple head movements
-    emotion_sequences = {
-        "happy": ["up", "front"],
-        "sad": ["down"],
-        "surprised": ["up", "front"],
-        "curious": ["right", "left", "front"],
-        "thinking": ["up", "left"],
-        "confused": ["left", "right", "front"],
-        "excited": ["up", "down", "up", "front"],
-    }
-    
-    sequence = emotion_sequences.get(emotion_name, ["front"])
-    
-    try:
-        for direction in sequence:
-            _, current_ant = deps.robot.get_current_joint_positions()
-            current_head = deps.robot.get_current_head_pose()
+    # If dance library is available, use DanceQueueMove
+    if DANCE_LIBRARY_AVAILABLE:
+        try:
+            # Check if dance exists
+            if dance_name not in AVAILABLE_MOVES:
+                available = list(AVAILABLE_MOVES.keys())
+                # Try random if not found
+                import random
+                dance_name = random.choice(available)
+                logger.info(f"Dance '{args.get('dance_name')}' not found, using random: {dance_name}")
             
+            dance_move = DanceQueueMove(dance_name)
+            deps.movement_manager.queue_move(dance_move)
+            logger.info(f"Queued dance: {dance_name}")
+            return {"status": "success", "dance": dance_name, "source": "dance_library"}
+        except Exception as e:
+            logger.error(f"DanceQueueMove failed: {e}")
+            # Fall through to fallback
+    else:
+        logger.debug("Dance library not available, using fallback")
+    
+    # Fallback: simple head movement sequence
+    try:
+        from reachy_mini_openclaw.moves import HeadLookMove
+        
+        _, current_ant = deps.robot.get_current_joint_positions()
+        current_head = deps.robot.get_current_head_pose()
+        
+        # Create a simple dance-like sequence
+        for direction in ["up", "left", "right", "front"]:
             move = HeadLookMove(
                 direction=direction,
                 start_pose=current_head,
                 start_antennas=tuple(current_ant),
-                duration=0.5,
+                duration=0.4,
             )
             deps.movement_manager.queue_move(move)
         
-        return {"status": "success", "emotion": emotion_name}
+        return {"status": "success", "dance": dance_name, "source": "fallback"}
     except Exception as e:
+        logger.error(f"Dance fallback failed: {e}")
         return {"error": str(e)}
+
+
+async def _handle_emotion(args: dict, deps: ToolDependencies) -> dict:
+    """Handle emotion expression using EmotionQueueMove from conversation_app approach."""
+    from reachy_mini_openclaw.moves import EmotionQueueMove
+
+    emotion_name = args.get("emotion_name", "cheerful1")
+
+    # If emotion library is available, use EmotionQueueMove
+    if EMOTION_LIBRARY_AVAILABLE and RECORDED_MOVES is not None:
+        try:
+            # Check if emotion exists
+            available_emotions = RECORDED_MOVES.list_moves()
+            if emotion_name in available_emotions:
+                emotion_move = EmotionQueueMove(emotion_name, RECORDED_MOVES)
+                deps.movement_manager.queue_move(emotion_move)
+                logger.info(f"Queued emotion: {emotion_name}")
+                return {"status": "success", "emotion": emotion_name, "source": "emotion_library"}
+            else:
+                # Try to find similar emotions
+                logger.warning(f"Emotion '{emotion_name}' not in library (available: {len(available_emotions)} emotions)")
+                # Provide helpful error message with similar emotions
+                similar = [e for e in available_emotions if emotion_name.lower() in e.lower() or e.lower() in emotion_name.lower()]
+                if similar:
+                    return {"status": "partial", "message": f"Emotion '{emotion_name}' not found. Did you mean: {similar[:5]}?"}
+                return {"status": "error", "message": f"Emotion '{emotion_name}' not found. Available emotions: {', '.join(available_emotions[:10])}..."}
+        except Exception as e:
+            logger.error(f"EmotionQueueMove failed: {e}")
+            return {"error": f"Failed to play emotion: {str(e)}"}
+    else:
+        return {"error": "Emotion library not available"}
 
 
 async def _handle_stop_moves(args: dict, deps: ToolDependencies) -> dict:
@@ -377,3 +536,87 @@ async def _handle_stop_moves(args: dict, deps: ToolDependencies) -> dict:
 async def _handle_idle(args: dict, deps: ToolDependencies) -> dict:
     """Do nothing - explicitly stay idle."""
     return {"status": "success", "message": "Staying idle"}
+
+
+async def _handle_turn_body(args: dict, deps: ToolDependencies) -> dict:
+    """Handle turning the robot's body."""
+    direction = args.get("direction", "front")
+    
+    # Map direction to body yaw angle (degrees)
+    angles = {
+        "left": 30.0,
+        "right": -30.0,
+        "front": 0.0,
+    }
+    body_yaw = angles.get(direction, 0.0)
+    
+    try:
+        # Move body using goto_target with body_yaw parameter
+        current_head = deps.robot.get_current_head_pose()
+        _, current_ant = deps.robot.get_current_joint_positions()
+        
+        deps.robot.goto_target(
+            head=current_head,
+            antennas=list(current_ant),
+            duration=1.0,
+            body_yaw=body_yaw,
+        )
+        
+        return {"status": "success", "direction": direction, "body_yaw": body_yaw}
+    except Exception as e:
+        logger.error("turn_body failed: %s", e)
+        return {"error": str(e)}
+
+
+async def _handle_antennas(args: dict, deps: ToolDependencies) -> dict:
+    """Handle moving the antennas."""
+    left_pos = float(args.get("left", 0))
+    right_pos = float(args.get("right", 0))
+    
+    # Clamp values to valid range
+    left_pos = max(-45, min(45, left_pos))
+    right_pos = max(-45, min(45, right_pos))
+    
+    try:
+        # Get current head pose for smooth transition
+        current_head = deps.robot.get_current_head_pose()
+        
+        # Move to position with new antenna values
+        deps.robot.goto_target(
+            head=current_head,
+            antennas=[left_pos, right_pos],
+            duration=0.5,
+        )
+        
+        logger.info("Antennas moved: left=%.1f, right=%.1f", left_pos, right_pos)
+        return {"status": "success", "left": left_pos, "right": right_pos}
+    except Exception as e:
+        logger.error("antennas failed: %s", e)
+        return {"error": str(e)}
+
+
+async def _handle_web_search(args: dict, deps: ToolDependencies) -> dict:
+    """Handle web search tool.
+
+    Args:
+        args: Tool arguments containing 'query' and optionally 'max_results'
+        deps: Tool dependencies (not used for web search)
+
+    Returns:
+        Search results as a dictionary
+    """
+    from reachy_mini_openclaw.tools.web_search import execute_web_search
+
+    query = args.get("query", "")
+    max_results = args.get("max_results", 5)
+
+    if not query:
+        return {"error": "Query parameter is required"}
+
+    try:
+        # Execute web search
+        result_text = await execute_web_search(query, max_results)
+        return {"result": result_text, "query": query}
+    except Exception as e:
+        logger.error("web_search failed: %s", e, exc_info=True)
+        return {"error": str(e)}

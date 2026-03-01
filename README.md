@@ -95,6 +95,7 @@ clawbody --gradio
 - **👁️ Face Tracking**: Robot tracks your face and maintains eye contact during conversation
 - **🎤 Real-time Voice Conversation**: OpenAI Realtime API for sub-second response latency
 - **🧠 OpenClaw Intelligence**: Your responses come from OpenClaw with full tool access
+- **🌐 Web Search**: Built-in MCP-based web search for current information and real-time data
 - **👀 Vision**: See through the robot's camera and describe the environment
 - **💃 Expressive Movements**: Natural head movements, emotions, dances, and audio-driven wobble
 - **🦞 Clawson Embodied**: Your friendly space lobster AI assistant, now with a body!
@@ -132,6 +133,14 @@ clawbody --gradio
 │  │  • AI responses from Clawson                            │  │
 │  │  • Full OpenClaw tool access                            │  │
 │  │  • Conversation memory & context                        │  │
+│  └─────────────────────────────────────────────────────────┘  │
+│                           │                                     │
+│                           ▼                                     │
+│  ┌─────────────────────────────────────────────────────────┐  │
+│  │              MCP Web Search Client                       │  │
+│  │  • Real-time web search via MCP protocol                │  │
+│  │  • Current information & news                           │  │
+│  │  • JSON-RPC 2.0 + SSE streaming                         │  │
 │  └─────────────────────────────────────────────────────────┘  │
 └─────────────────────────────────────────────────────────────────┘
                               │
@@ -228,6 +237,11 @@ OPENAI_VOICE=cedar
 # Optional - Face tracking (enabled by default)
 ENABLE_FACE_TRACKING=true
 HEAD_TRACKER_TYPE=mediapipe  # or "yolo" for more accuracy
+
+# Optional - MCP Web Search (for real-time information)
+MCP_WEB_SEARCH_ENABLED=true
+MCP_WEB_SEARCH_URL=https://open.bigmodel.cn/api/mcp/web_search_prime/mcp
+MCP_WEB_SEARCH_TOKEN=your-api-token-here
 ```
 
 ## 🎮 Usage
@@ -279,6 +293,7 @@ ClawBody gives Clawson these physical abilities:
 | **Face Tracking** | Automatically tracks and looks at people during conversation |
 | **Look** | Move head to look in directions (left, right, up, down) |
 | **See** | Capture images through the robot's camera |
+| **Web Search** | Search the internet for current information and real-time data |
 | **Dance** | Perform expressive dance animations |
 | **Emotions** | Express emotions through movement (happy, curious, thinking, etc.) |
 | **Speak** | Voice output through the robot's speaker |

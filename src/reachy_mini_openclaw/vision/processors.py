@@ -33,13 +33,13 @@ logger = logging.getLogger(__name__)
 class VisionConfig:
     """Configuration for vision processing."""
 
-    model_path: str = "HuggingFaceTB/SmolVLM2-256M-Video-Instruct"
+    model_path: str = "HuggingFaceTB/SmolVLM2-2.2B-Video-Instruct"
     vision_interval: float = 5.0
     max_new_tokens: int = 64
     jpeg_quality: int = 85
     max_retries: int = 3
     retry_delay: float = 1.0
-    device_preference: str = "auto"  # "auto", "cuda", "mps", "cpu"
+    device_preference: str = "cuda"  # Use CUDA for RTX 4070 SUPER
     hf_home: str = field(default_factory=lambda: os.path.expanduser("~/.cache/huggingface"))
 
 
@@ -92,15 +92,8 @@ class VisionProcessor:
             os.environ["HF_HOME"] = cache_dir
             
             logger.info(f"Loading SmolVLM2 model on {self.device} (HF_HOME={cache_dir})")
-            
-            # Download model to cache first
-            logger.info(f"Downloading vision model {self.model_path}...")
-            snapshot_download(
-                repo_id=self.model_path,
-                repo_type="model",
-                cache_dir=cache_dir,
-            )
-            
+            logger.info(f"Loading vision model {self.model_path}...")
+
             self.processor = AutoProcessor.from_pretrained(self.model_path)
 
             # Select dtype depending on device
@@ -111,16 +104,20 @@ class VisionProcessor:
             else:
                 dtype = torch.float32
 
-            model_kwargs: Dict[str, Any] = {"torch_dtype": dtype}
+            model_kwargs: Dict[str, Any] = {"dtype": dtype}
 
-            # flash_attention_2 is CUDA-only; skip on MPS/CPU
+            # Try to use flash_attention_2 for CUDA (requires flash-attn package)
             if self.device == "cuda":
-                model_kwargs["_attn_implementation"] = "flash_attention_2"
+                try:
+                    # Check if flash_attn is available
+                    import flash_attn
+                    model_kwargs["_attn_implementation"] = "flash_attention_2"
+                    logger.info("Using flash_attention_2 for faster inference")
+                except (ImportError, ModuleNotFoundError):
+                    logger.info("flash-attn not available, using default attention (still fast on RTX 4070)")
 
             # Load model weights
-            self.model = AutoModelForImageTextToText.from_pretrained(
-                self.model_path, **model_kwargs
-            ).to(self.device)
+            self.model = AutoModelForImageTextToText.from_pretrained(self.model_path, **model_kwargs).to(self.device)
 
             if self.model is not None:
                 self.model.eval()

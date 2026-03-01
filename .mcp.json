@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "web-search-prime": {
+      "type": "streamable-http",
+      "url": "https://open.bigmodel.cn/api/mcp/web_search_prime/mcp",
+      "headers": {
+        "Authorization": "Bearer 02071b6a45794272bd1b11d95c474f17.eEu9Dk1ARdHWRKNm"
+      }
+    }
+  }
+}

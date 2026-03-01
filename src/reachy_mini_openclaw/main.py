@@ -86,11 +86,6 @@ Examples:
         help="Enable debug logging"
     )
     parser.add_argument(
-        "--gradio",
-        action="store_true",
-        help="Launch Gradio web UI instead of console mode"
-    )
-    parser.add_argument(
         "--robot-name",
         type=str,
         help="Robot name for connection (default: auto-discover)"
@@ -125,6 +120,12 @@ Examples:
         "--profile",
         type=str,
         help="Custom personality profile to use"
+    )
+    parser.add_argument(
+        "--web-port",
+        type=int,
+        default=7861,
+        help="Port for web control panel (default: 7861)"
     )
     
     return parser.parse_args()
@@ -165,7 +166,7 @@ class ClawBodyCore:
         from reachy_mini_openclaw.audio.head_wobbler import HeadWobbler
         from reachy_mini_openclaw.openclaw_bridge import OpenClawBridge
         from reachy_mini_openclaw.tools.core_tools import ToolDependencies
-        from reachy_mini_openclaw.openai_realtime import OpenAIRealtimeHandler
+        from reachy_mini_openclaw.voice_handler import VoiceHandler
         
         self.gateway_url = gateway_url
         self._external_stop_event = external_stop_event
@@ -187,7 +188,13 @@ class ClawBodyCore:
             robot_kwargs = {}
             if robot_name:
                 robot_kwargs["robot_name"] = robot_name
-                
+
+            # Use OpenCV backend on Windows to avoid GStreamer issues
+            import platform
+            if platform.system() == "Windows":
+                robot_kwargs["media_backend"] = "sounddevice_opencv"
+                logger.info("Using sounddevice_opencv backend (Windows)")
+
             try:
                 self.robot = ReachyMini(**robot_kwargs)
             except TimeoutError as e:
@@ -252,8 +259,8 @@ class ClawBodyCore:
             vision_manager=self.vision_manager,
         )
         
-        # Initialize OpenAI Realtime handler with OpenClaw bridge
-        self.handler = OpenAIRealtimeHandler(
+        # Initialize voice handler with ASR -> LLM -> TTS pipeline
+        self.handler = VoiceHandler(
             deps=self.deps,
             openclaw_bridge=self.openclaw_bridge,
         )
@@ -366,29 +373,41 @@ class ClawBodyCore:
     async def play_loop(self) -> None:
         """Play audio from handler through robot speakers."""
         output_sr = self.robot.media.get_output_audio_samplerate()
-        logger.info("Playing at %d Hz", output_sr)
-        
+        logger.info(f"Playing at {output_sr} Hz")
+
         while not self._should_stop():
             output = await self.handler.emit()
             if output is not None:
                 if isinstance(output, tuple):
                     input_sr, audio_data = output
-                    
+                    logger.info(f"Got audio from emit(): {audio_data.shape}, {input_sr}Hz")
+
                     # Convert to float32 and normalize (OpenAI sends int16)
                     audio_data = audio_data.flatten().astype("float32") / 32768.0
-                    
+
+                    # Log audio statistics for debugging
+                    audio_min = float(audio_data.min())
+                    audio_max = float(audio_data.max())
+                    audio_rms = float((audio_data ** 2).mean() ** 0.5)
+                    logger.info(f"Audio stats: min={audio_min:.4f}, max={audio_max:.4f}, rms={audio_rms:.4f}")
+
                     # Reduce volume to prevent distortion (0.5 = 50% volume)
                     audio_data = audio_data * 0.5
-                    
+
                     # Resample if needed
                     if input_sr != output_sr:
                         from scipy.signal import resample
                         num_samples = int(len(audio_data) * output_sr / input_sr)
                         audio_data = resample(audio_data, num_samples).astype("float32")
-                        
+                        logger.info(f"Resampled to {num_samples} samples for output at {output_sr}Hz")
+
                     self.robot.media.push_audio_sample(audio_data)
+                    logger.info(f"Pushed {len(audio_data)} audio samples to robot media ({len(audio_data)/output_sr:.2f}s)")
                 # else: it's an AdditionalOutputs (transcript) - handle in UI mode
-                
+            else:
+                # No output, just continue loop
+                pass
+
             await asyncio.sleep(0.01)
             
     async def run(self) -> None:
@@ -442,24 +461,47 @@ class ClawBodyCore:
         logger.info("Starting audio...")
         self.robot.media.start_recording()
         self.robot.media.start_playing()
-        time.sleep(1)  # Let pipelines initialize
-        
+        time.sleep(2)  # Let pipelines initialize (increased from 1)
+
         logger.info("Ready! Speak to me...")
-        
-        # Start OpenAI handler in background
+
+        # Start OpenAI handler and audio loops in parallel
+        # This allows audio loops to start while handler initializes
         handler_task = asyncio.create_task(self.handler.start_up(), name="openai-handler")
-        
+
+        # Give handler a moment to complete TTS warm-up
+        await asyncio.sleep(2)  # Wait for TTS warm-up to complete
+
         # Start audio loops
-        self._tasks = [
-            handler_task,
-            asyncio.create_task(self.record_loop(), name="record-loop"),
-            asyncio.create_task(self.play_loop(), name="play-loop"),
-        ]
-        
+        try:
+            logger.info("Creating record task...")
+            record_task = asyncio.create_task(self.record_loop(), name="record-loop")
+            logger.info("Creating play task...")
+            play_task = asyncio.create_task(self.play_loop(), name="play-loop")
+            self._tasks = [handler_task, record_task, play_task]
+            logger.info("Audio loops created and starting")
+
+            # Wait a bit more for audio pipeline to be fully ready
+            await asyncio.sleep(1)
+
+            # Warm up audio player with a tiny silence to prevent first audio drop
+            import numpy as np
+            output_sr = self.robot.media.get_output_audio_samplerate()
+            silence = np.zeros(100, dtype="float32")  # 100 samples of silence
+            self.robot.media.push_audio_sample(silence)
+            logger.info(f"Pushed silence to warm up audio player ({len(silence)/output_sr:.3f}s)")
+
+            logger.info("Audio system fully ready")
+        except Exception as e:
+            logger.error(f"Failed to create audio loops: {e}", exc_info=True)
+            return
+
         try:
             await asyncio.gather(*self._tasks)
         except asyncio.CancelledError:
             logger.info("Tasks cancelled")
+        except Exception as e:
+            logger.error(f"Audio loop error: {e}", exc_info=True)
             
     def stop(self) -> None:
         """Stop everything."""
@@ -559,32 +601,97 @@ def main() -> None:
         set_face_tracking_enabled(False)
     if args.local_vision:
         set_local_vision_enabled(True)
-    
-    if args.gradio:
-        # Launch Gradio UI
-        logger.info("Starting Gradio UI...")
-        from reachy_mini_openclaw.gradio_app import launch_gradio
-        launch_gradio(
-            gateway_url=args.gateway_url,
-            robot_name=args.robot_name,
-            enable_camera=not args.no_camera,
-            enable_openclaw=not args.no_openclaw,
-        )
-    else:
-        # Console mode
-        app = ClawBodyCore(
-            gateway_url=args.gateway_url,
-            robot_name=args.robot_name,
-            enable_camera=not args.no_camera,
-            enable_openclaw=not args.no_openclaw,
-        )
-        
+
+    # Launch Web Control Panel with robot (default mode)
+    logger.info("Starting Web Control Panel...")
+    from reachy_mini_openclaw.web_control import (
+        create_control_panel,
+        launch_web_control,
+    )
+
+    # Initialize robot and components
+    app = ClawBodyCore(
+        gateway_url=args.gateway_url,
+        robot_name=args.robot_name,
+        enable_camera=not args.no_camera,
+        enable_openclaw=not args.no_openclaw,
+    )
+
+    # Create control panel with robot references
+    def on_personality_change(key: str, prompt: str):
+        """Handle personality change."""
+        if app.handler and hasattr(app.handler, 'set_system_prompt'):
+            app.handler.set_system_prompt(prompt)
+        logger.info(f"Personality changed to: {key}")
+
+    panel = create_control_panel(
+        voice_handler=app.handler,
+        movement_manager=app.movement_manager,
+        robot=app.robot,
+        on_personality_change=on_personality_change,
+    )
+
+    # Start conversation sync task
+    def sync_conversations():
+        """Background task to sync conversation history to panel."""
+        import time
+        last_sync_count = 0
+
+        while True:
+            try:
+                if app.handler and hasattr(app.handler, '_llm') and app.handler._llm is not None:
+                    handler_history = app.handler._llm.conversation_history
+
+                    # Only sync if there are new entries
+                    if len(handler_history) > last_sync_count:
+                        # Get new entries
+                        new_entries = handler_history[last_sync_count:]
+
+                        # Add each new entry to panel
+                        for entry in new_entries:
+                            role = entry.get("role", "user")
+                            content = entry.get("content", "")
+                            panel.add_conversation(role, content)
+                            if content:
+                                logger.debug(f"Synced: {role} - {content[:30]}...")
+                            else:
+                                logger.debug(f"Synced: {role} - [no content]")
+
+                        last_sync_count = len(handler_history)
+                        logger.info(f"Synced {len(new_entries)} conversation entries")
+
+                time.sleep(1)  # Check every second
+            except Exception as e:
+                logger.error(f"Conversation sync error: {e}")
+                import traceback
+                traceback.print_exc()
+                time.sleep(5)  # Wait longer on error
+
+    # Start robot in background thread
+    def run_robot():
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
         try:
-            asyncio.run(app.run())
-        except KeyboardInterrupt:
-            logger.info("Interrupted")
+            loop.run_until_complete(app.run())
+        except Exception as e:
+            logger.error(f"Robot error: {e}")
         finally:
-            app.stop()
+            loop.close()
+
+    robot_thread = threading.Thread(target=run_robot, daemon=True)
+    robot_thread.start()
+
+    # Start conversation sync thread
+    sync_thread = threading.Thread(target=sync_conversations, daemon=True)
+    sync_thread.start()
+    logger.info("Conversation sync thread started")
+
+    # Launch web control panel (blocks)
+    logger.info(f"Web Control Panel running at http://localhost:{args.web_port}")
+    launch_web_control(panel, port=args.web_port)
+
+    # Cleanup
+    app.stop()
 
 
 if __name__ == "__main__":
