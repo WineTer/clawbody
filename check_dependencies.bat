@@ -195,7 +195,7 @@ if %MISSING%==1 (
     if %NEED_REACHY_MINI%==1 (
         echo 步骤 4b: 安装 reachy_mini...
         echo 这可能需要几分钟...
-        .venv\Scripts\pip.exe install git+https://github.com/pollen-robotics/reachy_mini.git
+        uv pip install git+https://github.com/pollen-robotics/reachy_mini.git
         if errorlevel 1 (
             echo [ERROR] reachy_mini 安装失败！
             echo.

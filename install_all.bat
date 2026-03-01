@@ -26,7 +26,7 @@ echo.
 
 REM 尝试方法1: 使用浅克隆（更快更稳定）
 echo 尝试方法1: 浅克隆安装...
-.venv\Scripts\pip.exe install git+https://github.com/pollen-robotics/reachy_mini.git@main --config-settings global.depth=1
+uv pip install git+https://github.com/pollen-robotics/reachy_mini.git@main --config-settings global.depth=1
 if not errorlevel 1 (
     echo.
     echo [OK] reachy_mini 已安装
@@ -35,7 +35,7 @@ if not errorlevel 1 (
 
 echo.
 echo 方法1失败，尝试方法2: 标准克隆...
-.venv\Scripts\pip.exe install git+https://github.com/pollen-robotics/reachy_mini.git
+uv pip install git+https://github.com/pollen-robotics/reachy_mini.git
 if not errorlevel 1 (
     echo.
     echo [OK] reachy_mini 已安装
