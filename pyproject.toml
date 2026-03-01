@@ -50,6 +50,10 @@ dependencies = [
     # Computer vision (required for camera)
     "opencv-python>=4.8.0",
 
+    # YOLO face tracking (enabled by default)
+    "ultralytics",
+    "supervision",
+
     # OpenClaw gateway client (WebSocket protocol)
     "websockets>=12.0",
 
@@ -77,36 +81,24 @@ dependencies = [
 wireless = [
     "pygobject",
 ]
-# YOLO-based face tracking (recommended - more accurate)
-yolo_vision = [
-    "opencv-python",
-    "ultralytics",
-    "supervision",
-]
-# MediaPipe-based face tracking (lighter weight alternative)
+# MediaPipe-based face tracking (alternative to YOLO)
 mediapipe_vision = [
     "mediapipe>=0.10.14",
 ]
 # All vision options
 all_vision = [
-    "opencv-python",
-    "ultralytics",
-    "supervision",
     "mediapipe>=0.10.14",
 ]
 # Local vision processing with SmolVLM2 (HuggingFace)
 local_vision = [
-    "opencv-python",
     "torch>=2.0.0",
     "transformers>=4.45.0",
     "huggingface-hub>=0.24.0",
     "accelerate>=0.30.0",
 ]
-# Legacy alias
+# Legacy alias (kept for compatibility)
 vision = [
-    "opencv-python",
-    "ultralytics",
-    "supervision",
+    "mediapipe>=0.10.14",
 ]
 dev = [
     "pytest",

@@ -577,15 +577,14 @@ dependencies = [
     { name = "scipy" },
     { name = "sounddevice" },
     { name = "soundfile" },
+    { name = "supervision" },
+    { name = "ultralytics" },
     { name = "websockets" },
 ]
 
 [package.optional-dependencies]
 all-vision = [
     { name = "mediapipe" },
-    { name = "opencv-python" },
-    { name = "supervision" },
-    { name = "ultralytics" },
 ]
 dev = [
     { name = "mypy" },
@@ -596,7 +595,6 @@ dev = [
 local-vision = [
     { name = "accelerate" },
     { name = "huggingface-hub" },
-    { name = "opencv-python" },
     { name = "torch" },
     { name = "transformers" },
 ]
@@ -604,17 +602,10 @@ mediapipe-vision = [
     { name = "mediapipe" },
 ]
 vision = [
-    { name = "opencv-python" },
-    { name = "supervision" },
-    { name = "ultralytics" },
+    { name = "mediapipe" },
 ]
 wireless = [
     { name = "pygobject" },
-]
-yolo-vision = [
-    { name = "opencv-python" },
-    { name = "supervision" },
-    { name = "ultralytics" },
 ]
 
 [package.metadata]
@@ -627,14 +618,11 @@ requires-dist = [
     { name = "huggingface-hub", marker = "extra == 'local-vision'", specifier = ">=0.24.0" },
     { name = "mediapipe", marker = "extra == 'all-vision'", specifier = ">=0.10.14" },
     { name = "mediapipe", marker = "extra == 'mediapipe-vision'", specifier = ">=0.10.14" },
+    { name = "mediapipe", marker = "extra == 'vision'", specifier = ">=0.10.14" },
     { name = "mypy", marker = "extra == 'dev'" },
     { name = "numpy" },
     { name = "openai", specifier = ">=1.50.0" },
     { name = "opencv-python", specifier = ">=4.8.0" },
-    { name = "opencv-python", marker = "extra == 'all-vision'" },
-    { name = "opencv-python", marker = "extra == 'local-vision'" },
-    { name = "opencv-python", marker = "extra == 'vision'" },
-    { name = "opencv-python", marker = "extra == 'yolo-vision'" },
     { name = "pydub", specifier = ">=0.25.0" },
     { name = "pygobject", marker = "extra == 'wireless'" },
     { name = "pytest", marker = "extra == 'dev'" },
@@ -644,17 +632,13 @@ requires-dist = [
     { name = "scipy" },
     { name = "sounddevice", specifier = ">=0.5.0" },
     { name = "soundfile", specifier = ">=0.13.0" },
-    { name = "supervision", marker = "extra == 'all-vision'" },
-    { name = "supervision", marker = "extra == 'vision'" },
-    { name = "supervision", marker = "extra == 'yolo-vision'" },
+    { name = "supervision" },
     { name = "torch", marker = "extra == 'local-vision'", specifier = ">=2.0.0" },
     { name = "transformers", marker = "extra == 'local-vision'", specifier = ">=4.45.0" },
-    { name = "ultralytics", marker = "extra == 'all-vision'" },
-    { name = "ultralytics", marker = "extra == 'vision'" },
-    { name = "ultralytics", marker = "extra == 'yolo-vision'" },
+    { name = "ultralytics" },
     { name = "websockets", specifier = ">=12.0" },
 ]
-provides-extras = ["wireless", "yolo-vision", "mediapipe-vision", "all-vision", "local-vision", "vision", "dev"]
+provides-extras = ["wireless", "mediapipe-vision", "all-vision", "local-vision", "vision", "dev"]
 
 [[package]]
 name = "click"
