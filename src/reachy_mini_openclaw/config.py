@@ -42,7 +42,10 @@ class Config:
     VOLCENGINE_TTS_APP_ID: str = field(default_factory=lambda: os.getenv("VOLCENGINE_TTS_APP_ID", ""))
     VOLCENGINE_TTS_ACCESS_TOKEN: str = field(default_factory=lambda: os.getenv("VOLCENGINE_TTS_ACCESS_TOKEN", ""))
     VOLCENGINE_TTS_VOICE_TYPE: str = field(default_factory=lambda: os.getenv("VOLCENGINE_TTS_VOICE_TYPE", "zh_female_cancan_mars_bigtts"))
-    
+
+    # TTS Provider Selection (volcengine or edge)
+    TTS_PROVIDER: str = field(default_factory=lambda: os.getenv("TTS_PROVIDER", "volcengine"))
+
     # OpenClaw Gateway Configuration
     OPENCLAW_GATEWAY_URL: str = field(default_factory=lambda: os.getenv("OPENCLAW_GATEWAY_URL", "ws://localhost:18789"))
     OPENCLAW_TOKEN: Optional[str] = field(default_factory=lambda: os.getenv("OPENCLAW_TOKEN"))

@@ -859,6 +859,101 @@ class VoiceHandler(AsyncStreamHandler):
             self.deps.camera_worker.set_head_tracking_enabled(enabled)
         logger.info("Face tracking user preference set to %s", "enabled" if enabled else "disabled")
 
+    async def switch_tts_provider(self, provider: str) -> Tuple[bool, str]:
+        """Switch TTS provider between 'volcengine' and 'edge'.
+
+        Args:
+            provider: TTS provider to switch to ('volcengine' or 'edge')
+
+        Returns:
+            Tuple of (success, message)
+        """
+        if provider not in ("volcengine", "edge"):
+            return False, f"❌ 无效的 TTS 提供商: {provider}"
+
+        logger.info(f"Switching TTS provider to: {provider}")
+
+        # Initialize new TTS provider
+        new_tts = None
+        if provider == "volcengine":
+            if config.VOLCENGINE_TTS_APP_ID and config.VOLCENGINE_TTS_ACCESS_TOKEN:
+                try:
+                    new_tts = VolcengineTTSAdapter(enable_emotion=True)
+                    logger.info("Initialized Volcengine TTS with emotion support")
+                    # Test synthesis
+                    test_audio = await new_tts.synthesize("测试")
+                    if test_audio:
+                        logger.info("Volcengine TTS test successful")
+                    else:
+                        logger.warning("Volcengine TTS test returned no audio")
+                except Exception as e:
+                    logger.error(f"Volcengine TTS initialization failed: {e}")
+                    return False, f"❌ 火山引擎 TTS 初始化失败: {e}"
+            else:
+                return False, "❌ 火山引擎 TTS 凭证未配置，请在 .env 中设置 VOLCENGINE_TTS_APP_ID 和 VOLCENGINE_TTS_ACCESS_TOKEN"
+
+        elif provider == "edge":
+            try:
+                new_tts = EdgeTTS(voice="zh-CN-XiaoxiaoNeural")
+                logger.info("Initialized Edge TTS")
+                # Test synthesis
+                test_audio = await new_tts.synthesize("测试")
+                if test_audio:
+                    logger.info("Edge TTS test successful")
+                else:
+                    logger.warning("Edge TTS test returned no audio")
+            except Exception as e:
+                logger.error(f"Edge TTS initialization failed: {e}")
+                return False, f"❌ Edge TTS 初始化失败: {e}"
+
+        if new_tts is None:
+            return False, f"❌ TTS 提供商 {provider} 初始化失败"
+
+        # Switch to new TTS
+        self._tts = new_tts
+
+        # Update config and .env file
+        import os
+        from pathlib import Path
+        config.TTS_PROVIDER = provider
+        os.environ["TTS_PROVIDER"] = provider
+
+        # Update .env file
+        project_root = Path(__file__).parent.parent.parent
+        env_file = project_root / ".env"
+        if env_file.exists():
+            try:
+                with open(env_file, 'r', encoding='utf-8') as f:
+                    lines = f.readlines()
+
+                # Update or add TTS_PROVIDER line
+                updated = False
+                for i, line in enumerate(lines):
+                    if line.startswith("TTS_PROVIDER="):
+                        lines[i] = f"TTS_PROVIDER={provider}\n"
+                        updated = True
+                        break
+
+                if not updated:
+                    # Add TTS_PROVIDER after LLM_PROVIDER line
+                    for i, line in enumerate(lines):
+                        if line.startswith("LLM_PROVIDER="):
+                            lines.insert(i + 1, f"TTS_PROVIDER={provider}\n")
+                            break
+                    else:
+                        # Add to end
+                        lines.append(f"\nTTS_PROVIDER={provider}\n")
+
+                with open(env_file, 'w', encoding='utf-8') as f:
+                    f.writelines(lines)
+
+                logger.info(f"Updated .env file with TTS_PROVIDER={provider}")
+            except Exception as e:
+                logger.warning(f"Failed to update .env file: {e}")
+
+        tts_name = "火山引擎 TTS" if provider == "volcengine" else "Edge TTS"
+        return True, f"✅ 已切换到 {tts_name}"
+
     async def shutdown(self) -> None:
         """Shutdown the handler."""
         logger.info("Shutting down Voice Handler...")

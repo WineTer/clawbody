@@ -1108,15 +1108,19 @@ def launch_web_control(
                 if llm_provider == "volcengine":
                     model_info = f"{config.VOLCENGINE_MODEL}"
                     asr_info = "火山引擎流式 ASR"
-                    # Check if Volcengine TTS is configured
-                    if config.VOLCENGINE_TTS_APP_ID and config.VOLCENGINE_TTS_ACCESS_TOKEN:
-                        tts_info = f"火山引擎 TTS (情感语音, {config.VOLCENGINE_TTS_VOICE_TYPE})"
-                    else:
-                        tts_info = "Edge TTS"
                 else:
                     model_info = f"{config.OPENAI_MODEL}"
                     asr_info = "OpenAI Whisper"
-                    tts_info = "OpenAI TTS"
+
+                # TTS provider info
+                tts_provider = config.TTS_PROVIDER
+                if tts_provider == "volcengine":
+                    if config.VOLCENGINE_TTS_APP_ID and config.VOLCENGINE_TTS_ACCESS_TOKEN:
+                        tts_info = f"火山引擎 TTS (情感语音, {config.VOLCENGINE_TTS_VOICE_TYPE})"
+                    else:
+                        tts_info = "Edge TTS (火山引擎未配置)"
+                else:
+                    tts_info = "Edge TTS (免费)"
 
                 gr.Markdown(f"""
                 ### 当前配置
@@ -1127,6 +1131,7 @@ def launch_web_control(
                 | **模型** | {model_info} |
                 | **语音识别** | {asr_info} |
                 | **语音合成** | {tts_info} |
+                | **TTS 提供商** | {tts_provider} |
                 | **人脸追踪** | {'启用' if config.ENABLE_FACE_TRACKING else '禁用'} |
 
                 ---
@@ -1145,6 +1150,28 @@ def launch_web_control(
                 reset_btn = gr.Button("🔄 重置机器人位置")
                 stop_btn = gr.Button("⏹️ 停止所有动作")
                 settings_result = gr.Textbox(label="结果", interactive=False)
+
+                gr.Markdown("---")
+                gr.Markdown("### 🎙️ TTS 提供商切换")
+                gr.Markdown("""
+                **火山引擎 TTS:**
+                - ✅ 最佳音质
+                - ✅ 支持情感语音
+                - ❌ 需要 API 凭证
+
+                **Edge TTS:**
+                - ✅ 完全免费
+                - ✅ 无需 API 密钥
+                - ❌ 不支持情感
+                """)
+                tts_provider_select = gr.Dropdown(
+                    choices=["volcengine", "edge"],
+                    value=config.TTS_PROVIDER,
+                    label="选择 TTS 提供商",
+                    info="volcengine = 火山引擎（最佳质量）| edge = 微软 Edge（免费）"
+                )
+                tts_provider_btn = gr.Button("🔄 切换 TTS", variant="primary")
+                tts_provider_result = gr.Textbox(label="切换结果", interactive=False, lines=2)
 
                 gr.Markdown("---")
                 gr.Markdown("### ⚠️ 系统重启")
@@ -1224,8 +1251,41 @@ def launch_web_control(
                         panel.add_log(error_msg)
                         return error_msg
 
+                def switch_tts_provider(provider: str) -> str:
+                    """Switch TTS provider."""
+                    if panel.state.voice_handler is None:
+                        return "❌ Voice Handler 未初始化"
+
+                    try:
+                        import asyncio
+                        # Create a new event loop if needed
+                        try:
+                            loop = asyncio.get_event_loop()
+                            if loop.is_closed():
+                                raise RuntimeError("Loop is closed")
+                        except RuntimeError:
+                            loop = asyncio.new_event_loop()
+                            asyncio.set_event_loop(loop)
+
+                        # Run the async switch function
+                        _, message = loop.run_until_complete(
+                            panel.state.voice_handler.switch_tts_provider(provider)
+                        )
+
+                        panel.add_log(f"TTS 切换: {message}")
+                        return message
+                    except Exception as e:
+                        error_msg = f"❌ TTS 切换失败: {e}"
+                        panel.add_log(error_msg)
+                        return error_msg
+
                 reset_btn.click(reset_robot, outputs=[settings_result])
                 stop_btn.click(stop_all, outputs=[settings_result])
+                tts_provider_btn.click(
+                    switch_tts_provider,
+                    inputs=[tts_provider_select],
+                    outputs=[tts_provider_result]
+                )
                 restart_btn.click(restart_system, outputs=[restart_result])
             
             # === About Tab ===
