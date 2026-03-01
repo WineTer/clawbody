@@ -47,17 +47,36 @@ class WhisperASRSession:
         self.compute_type = compute_type
         self.sample_rate = sample_rate
 
-        logger.info(f"Loading Whisper model: {model_size} on {device} ({compute_type})...")
+        # Show device info
+        device_info = device
+        if device == "cuda":
+            try:
+                import torch
+                if torch.cuda.is_available():
+                    gpu_name = torch.cuda.get_device_name(0)
+                    device_info = f"CUDA ({gpu_name})"
+                    logger.info(f"✅ GPU detected: {gpu_name}")
+                else:
+                    logger.warning("⚠️ CUDA requested but not available, falling back to CPU")
+                    device = "cpu"
+                    device_info = "CPU (fallback)"
+            except ImportError:
+                logger.warning("⚠️ PyTorch not available, cannot check GPU")
+                device_info = device
+
+        logger.info(f"📥 Loading Whisper model: {model_size} on {device_info} ({compute_type})...")
+        logger.info(f"   Model will be downloaded from HuggingFace on first use (~140MB for base)")
         start_time = time.time()
 
         self.model = WhisperModel(
             model_size,
             device=device,
             compute_type=compute_type,
+            download_root=None,  # Use default cache location
         )
 
         load_time = time.time() - start_time
-        logger.info(f"Whisper model loaded in {load_time:.2f}s")
+        logger.info(f"✅ Whisper model loaded in {load_time:.2f}s")
 
         # Audio buffer
         self._audio_buffer: list[NDArray] = []
@@ -142,14 +161,14 @@ class WhisperASRSession:
 
             return None
 
-    async def transcribe(self, audio: NDArray) -> Optional[str]:
+    async def transcribe(self, audio: NDArray) -> str:
         """Transcribe audio to text.
 
         Args:
             audio: Audio data (16kHz mono)
 
         Returns:
-            Transcribed text, or None if transcription failed
+            Transcribed text, or empty string if transcription failed
         """
         try:
             # Convert audio to float32 if needed
@@ -162,9 +181,13 @@ class WhisperASRSession:
             if audio_float.ndim > 1:
                 audio_float = audio_float.flatten()
 
-            logger.info(f"Transcribing {len(audio_float)} samples ({len(audio_float) / self.sample_rate:.2f}s)...")
+            duration = len(audio_float) / self.sample_rate
+            logger.info(f"🎙️  Whisper transcribing {len(audio_float)} samples ({duration:.2f}s)...")
 
-            # Transcribe
+            # Transcribe with progress indication
+            import time
+            start_time = time.time()
+
             segments, info = self.model.transcribe(
                 audio_float,
                 language="zh",  # Chinese by default
@@ -179,21 +202,26 @@ class WhisperASRSession:
             # Combine all segments
             transcription = " ".join([segment.text.strip() for segment in segments])
 
+            elapsed = time.time() - start_time
+            logger.info(f"⏱️  Whisper inference took {elapsed:.2f}s (realtime = {elapsed/duration:.2f}x)")
+
             if transcription:
                 # Remove language prefix if present
                 if transcription.startswith("zh:") or transcription.startswith("ZH:"):
                     transcription = transcription[3:].strip()
 
-                logger.info(f"Transcription: {transcription}")
-                logger.debug(f"Language detected: {info.language} (probability: {info.language_probability:.2f})")
+                logger.info(f"✅ Whisper result: {transcription}")
+                logger.debug(f"   Language: {info.language} (probability: {info.language_probability:.2f})")
+                if self.device == "cuda":
+                    logger.info(f"   🔥 Using GPU acceleration")
                 return transcription
             else:
-                logger.warning("Transcription returned empty result")
-                return None
+                logger.warning("⚠️ Whisper transcription returned empty result")
+                return ""
 
         except Exception as e:
-            logger.error(f"Transcription error: {e}")
-            return None
+            logger.error(f"❌ Whisper transcription error: {e}", exc_info=True)
+            return ""
 
     def process_audio(self, audio: NDArray) -> None:
         """Process audio chunk (synchronous, for streaming).
