@@ -409,12 +409,16 @@ class VoiceHandler(AsyncStreamHandler):
         self._is_processing = False
         self._stop_event = asyncio.Event()
         self._queued_audio: Optional[NDArray] = None
-        
+
         # Control flags (can be modified by web UI)
         self.asr_enabled = True
         self.tts_enabled = True
         self.auto_reply_enabled = True
         self._command_queue: asyncio.Queue[str] = asyncio.Queue()
+
+        # Audio playing state for face tracking control
+        self._is_playing_audio = False
+        self._audio_playback_lock = asyncio.Lock()
         
     def copy(self) -> "VoiceHandler":
         """Create a copy of the handler (required by fastrtc)."""
@@ -618,6 +622,24 @@ class VoiceHandler(AsyncStreamHandler):
                         audio_b64 = base64.b64encode(audio_data.tobytes()).decode("utf-8")
                         self.deps.head_wobbler.feed(audio_b64)
 
+                    # Calculate playback duration and schedule face tracking re-enable
+                    audio_duration = len(audio_data) / sample_rate
+                    # Add a small buffer (0.5s) to ensure playback completes
+                    re_enable_delay = audio_duration + 0.5
+
+                    # Disable face tracking during playback
+                    async with self._audio_playback_lock:
+                        self._is_playing_audio = True
+                        if self.deps.camera_worker and self.deps.camera_worker.head_tracker:
+                            was_enabled = self.deps.camera_worker.is_head_tracking_enabled
+                            self.deps.camera_worker.set_head_tracking_enabled(False)
+                            logger.debug(f"Face tracking disabled during TTS playback (will re-enable in {re_enable_delay:.1f}s)")
+
+                            # Schedule re-enabling face tracking after playback
+                            asyncio.create_task(self._re_enable_face_tracking_after_delay(
+                                re_enable_delay, was_enabled
+                            ))
+
                     # Queue audio for playback
                     await self.output_queue.put((sample_rate, audio_data))
                     logger.info(f"TTS: Audio successfully queued, queue size: {self.output_queue.qsize()}")
@@ -636,7 +658,27 @@ class VoiceHandler(AsyncStreamHandler):
                     # Last attempt failed, give up
                     logger.error("TTS synthesis failed after all retries")
                     raise
-    
+
+    async def _re_enable_face_tracking_after_delay(self, delay: float, was_enabled: bool) -> None:
+        """Re-enable face tracking after a delay.
+
+        Args:
+            delay: Delay in seconds before re-enabling
+            was_enabled: Whether face tracking was enabled before we disabled it
+        """
+        try:
+            await asyncio.sleep(delay)
+            async with self._audio_playback_lock:
+                # Only re-enable if we're still in "playing audio" state
+                # (prevents race conditions if new audio started)
+                if self._is_playing_audio and self.deps.camera_worker:
+                    self._is_playing_audio = False
+                    if was_enabled and self.deps.camera_worker.head_tracker:
+                        self.deps.camera_worker.set_head_tracking_enabled(True)
+                        logger.debug("Face tracking re-enabled after TTS playback completed")
+        except Exception as e:
+            logger.warning(f"Error re-enabling face tracking: {e}")
+
     def _parse_speech_text(self, response_text: str) -> str:
         """Parse speech content from LLM response.
         
