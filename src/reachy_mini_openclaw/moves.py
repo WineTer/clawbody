@@ -152,7 +152,9 @@ class BreathingMove(Move):
             antenna_sway = self.antenna_sway_amplitude * np.sin(
                 2 * np.pi * self.antenna_frequency * breathing_t
             )
-            antennas = np.array([antenna_sway, -antenna_sway], dtype=np.float64)
+            # Both antennas sway together (like official minimal_demo)
+            # This prevents cross-collision when they move in opposite directions
+            antennas = np.array([antenna_sway, antenna_sway], dtype=np.float64)
             
         return (head_pose, antennas, 0.0)
 

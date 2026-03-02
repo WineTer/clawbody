@@ -873,13 +873,14 @@ def launch_web_control(
                 def move_antennas(left, right):
                     if panel.state.robot:
                         try:
+                            import numpy as np
                             current_head = panel.state.robot.get_current_head_pose()
                             panel.state.robot.goto_target(
                                 head=current_head,
-                                antennas=[left, right],
+                                antennas=[np.deg2rad(left), np.deg2rad(right)],
                                 duration=0.5,
                             )
-                            panel.add_log(f"天线移动: 左={left}, 右={right}")
+                            panel.add_log(f"天线移动: 左={left}°, 右={right}°")
                             return f"✅ 天线位置: 左={left}°, 右={right}°"
                         except Exception as e:
                             return f"❌ 错误: {e}"
