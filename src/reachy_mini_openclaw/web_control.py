@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+import cv2
 import gradio as gr
 
 logger = logging.getLogger(__name__)
@@ -488,6 +489,9 @@ def launch_web_control(
                                 if camera_worker is None:
                                     return None
                                 frame = camera_worker.get_latest_frame()
+                                if frame is not None:
+                                    # Convert BGR to RGB for Gradio display
+                                    frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                                 return frame
                             except Exception as e:
                                 logger.debug(f"Camera frame error: {e}")
@@ -815,7 +819,11 @@ def launch_web_control(
                                 camera_worker = getattr(deps, 'camera_worker', None)
                                 if camera_worker is None:
                                     return None
-                                return camera_worker.get_latest_frame()
+                                frame = camera_worker.get_latest_frame()
+                                if frame is not None:
+                                    # Convert BGR to RGB for Gradio display
+                                    frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                                return frame
                             except Exception as e:
                                 return None
 
