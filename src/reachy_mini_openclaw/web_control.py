@@ -444,7 +444,15 @@ def launch_web_control(
                 with gr.Row():
                     # 左侧：摄像头预览
                     with gr.Column(scale=2):
-                        gr.Markdown("### 📹 摄像头")
+                        with gr.Row():
+                            gr.Markdown("### 📹 摄像头")
+                            camera_preview_toggle = gr.Checkbox(
+                                value=True,
+                                label="启用预览",
+                                info="关闭可节省资源",
+                                scale=0,
+                            )
+
                         camera_image = gr.Image(
                             label="",
                             show_label=False,
@@ -453,8 +461,23 @@ def launch_web_control(
                             mirror_webcam=False,
                         )
 
+                        # Camera preview state
+                        panel._camera_preview_enabled = True
+
+                        def toggle_camera_preview(enabled):
+                            """Toggle camera preview on/off."""
+                            panel._camera_preview_enabled = enabled
+                            if enabled:
+                                return gr.Image(value=None)
+                            else:
+                                return gr.Image(value=None)
+
                         def get_camera_frame():
                             """Get current camera frame for display."""
+                            # Check if preview is enabled
+                            if not getattr(panel, '_camera_preview_enabled', True):
+                                return None
+
                             try:
                                 if panel.state.voice_handler is None:
                                     return None
@@ -469,6 +492,12 @@ def launch_web_control(
                             except Exception as e:
                                 logger.debug(f"Camera frame error: {e}")
                                 return None
+
+                        camera_preview_toggle.change(
+                            toggle_camera_preview,
+                            inputs=[camera_preview_toggle],
+                            outputs=[camera_image],
+                        )
 
                         # Auto-refresh camera
                         gr.Timer(0.1).tick(
@@ -688,9 +717,10 @@ def launch_web_control(
             # ========================================
             with gr.TabItem("🦾 控制"):
                 gr.Markdown("### 手动控制机器人")
-                
+
                 with gr.Row():
-                    with gr.Column():
+                    # 左侧：控制按钮
+                    with gr.Column(scale=1):
                         gr.Markdown("#### 头部控制")
                         with gr.Row():
                             look_left_btn = gr.Button("⬅️ 左", size="sm")
@@ -699,45 +729,107 @@ def launch_web_control(
                         with gr.Row():
                             look_up_btn = gr.Button("⬆️ 上", size="sm")
                             look_down_btn = gr.Button("⬇️ 下", size="sm")
-                        
+
                         gr.Markdown("#### 身体控制")
                         with gr.Row():
                             body_left_btn = gr.Button("⬅️ 左转", size="sm")
                             body_front_btn = gr.Button("⏺️ 正前", size="sm", variant="secondary")
                             body_right_btn = gr.Button("➡️ 右转", size="sm")
-                    
-                    with gr.Column():
+
                         gr.Markdown("#### 天线控制")
-                        left_antenna = gr.Slider(
-                            minimum=-45,
-                            maximum=45,
-                            value=0,
-                            step=5,
-                            label="左天线角度",
-                        )
-                        right_antenna = gr.Slider(
-                            minimum=-45,
-                            maximum=45,
-                            value=0,
-                            step=5,
-                            label="右天线角度",
-                        )
-                        antennas_btn = gr.Button("🤖 移动天线")
-                        
+                        with gr.Row():
+                            left_antenna = gr.Slider(
+                                minimum=-45,
+                                maximum=45,
+                                value=0,
+                                step=5,
+                                label="左天线",
+                                scale=1,
+                            )
+                            right_antenna = gr.Slider(
+                                minimum=-45,
+                                maximum=45,
+                                value=0,
+                                step=5,
+                                label="右天线",
+                                scale=1,
+                            )
+                        antennas_btn = gr.Button("🤖 移动天线", size="sm")
+
                         gr.Markdown("#### 表情动作")
-                        emotion_select = gr.Dropdown(
-                            choices=["happy", "sad", "surprised", "curious", "thinking", "confused", "excited"],
-                            label="选择表情",
+                        with gr.Row():
+                            emotion_select = gr.Dropdown(
+                                choices=["happy", "sad", "surprised", "curious", "thinking", "confused", "excited"],
+                                label="表情",
+                                scale=1,
+                            )
+                            emotion_btn = gr.Button("🎭 执行", size="sm", scale=0)
+
+                        with gr.Row():
+                            dance_select = gr.Dropdown(
+                                choices=["happy", "excited", "wave", "nod", "shake", "bounce"],
+                                label="舞蹈",
+                                scale=1,
+                            )
+                            dance_btn = gr.Button("💃 跳舞", size="sm", scale=0)
+
+                        control_result = gr.Textbox(label="控制结果", interactive=False, lines=2)
+
+                    # 右侧：摄像头预览
+                    with gr.Column(scale=1):
+                        with gr.Row():
+                            gr.Markdown("#### 📹 摄像头预览")
+                            control_camera_toggle = gr.Checkbox(
+                                value=True,
+                                label="启用",
+                                scale=0,
+                            )
+
+                        control_camera_image = gr.Image(
+                            label="",
+                            show_label=False,
+                            interactive=False,
+                            streaming=True,
+                            mirror_webcam=False,
+                            height=350,
                         )
-                        emotion_btn = gr.Button("🎭 执行表情")
-                        
-                        dance_select = gr.Dropdown(
-                            choices=["happy", "excited", "wave", "nod", "shake", "bounce"],
-                            label="选择舞蹈",
+
+                        # Control page camera preview state
+                        panel._control_camera_enabled = True
+
+                        def toggle_control_camera(enabled):
+                            """Toggle control page camera preview."""
+                            panel._control_camera_enabled = enabled
+                            return None
+
+                        def get_control_camera_frame():
+                            """Get camera frame for control page."""
+                            if not getattr(panel, '_control_camera_enabled', True):
+                                return None
+                            try:
+                                if panel.state.voice_handler is None:
+                                    return None
+                                deps = getattr(panel.state.voice_handler, 'deps', None)
+                                if deps is None:
+                                    return None
+                                camera_worker = getattr(deps, 'camera_worker', None)
+                                if camera_worker is None:
+                                    return None
+                                return camera_worker.get_latest_frame()
+                            except Exception as e:
+                                return None
+
+                        control_camera_toggle.change(
+                            toggle_control_camera,
+                            inputs=[control_camera_toggle],
+                            outputs=[control_camera_image],
                         )
-                        dance_btn = gr.Button("💃 跳舞")
-                
-                control_result = gr.Textbox(label="控制结果", interactive=False)
+
+                        gr.Timer(0.1).tick(
+                            get_control_camera_frame,
+                            outputs=[control_camera_image],
+                            show_progress="hidden",
+                        )
                 
                 def move_head(direction):
                     if panel.state.robot:
