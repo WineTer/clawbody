@@ -96,23 +96,27 @@ class BreathingMove(Move):
         self,
         interpolation_start_pose: NDArray[np.float32],
         interpolation_start_antennas: Tuple[float, float],
+        interpolation_start_body_yaw: float = 0.0,
         interpolation_duration: float = 1.0,
     ):
         """Initialize breathing move.
-        
+
         Args:
             interpolation_start_pose: Current head pose to interpolate from
             interpolation_start_antennas: Current antenna positions
+            interpolation_start_body_yaw: Current body yaw position
             interpolation_duration: Time to blend to neutral (seconds)
         """
         self.interpolation_start_pose = interpolation_start_pose
         self.interpolation_start_antennas = np.array(interpolation_start_antennas)
+        self.interpolation_start_body_yaw = interpolation_start_body_yaw
         self.interpolation_duration = interpolation_duration
-        
-        # Target neutral pose
-        self.neutral_head_pose = create_head_pose(0, 0, 0, 0, 0, 0, degrees=True)
+
+        # Target neutral pose - keep current head position, only add Z breathing
+        self.neutral_head_pose = interpolation_start_pose.copy()
         self.neutral_antennas = np.array([0.0, 0.0])
-        
+        self.neutral_body_yaw = interpolation_start_body_yaw  # Keep body at current position
+
         # Breathing parameters
         self.breathing_z_amplitude = 0.005  # 5mm gentle movement
         self.breathing_frequency = 0.1  # Hz
@@ -130,33 +134,37 @@ class BreathingMove(Move):
             # Interpolate to neutral
             alpha = t / self.interpolation_duration
             head_pose = linear_pose_interpolation(
-                self.interpolation_start_pose, 
-                self.neutral_head_pose, 
+                self.interpolation_start_pose,
+                self.neutral_head_pose,
                 alpha
             )
             antennas = (1 - alpha) * self.interpolation_start_antennas + alpha * self.neutral_antennas
             antennas = antennas.astype(np.float64)
+            # Interpolate body_yaw smoothly
+            body_yaw = (1 - alpha) * self.interpolation_start_body_yaw + alpha * self.neutral_body_yaw
         else:
-            # Breathing pattern
+            # Breathing pattern - keep current head position, only add gentle Z movement
             breathing_t = t - self.interpolation_duration
-            
+
             z_offset = self.breathing_z_amplitude * np.sin(
                 2 * np.pi * self.breathing_frequency * breathing_t
             )
-            head_pose = create_head_pose(
-                x=0, y=0, z=z_offset, 
-                roll=0, pitch=0, yaw=0, 
-                degrees=True, mm=False
-            )
-            
+            # Use neutral_head_pose as base (which is current position), only modify Z
+            # Extract position from neutral_head_pose and add Z offset
+            head_pose = self.neutral_head_pose.copy()
+            head_pose[2, 3] += z_offset  # Add breathing offset to Z translation
+
             antenna_sway = self.antenna_sway_amplitude * np.sin(
                 2 * np.pi * self.antenna_frequency * breathing_t
             )
             # Both antennas sway together (like official minimal_demo)
             # This prevents cross-collision when they move in opposite directions
             antennas = np.array([antenna_sway, antenna_sway], dtype=np.float64)
-            
-        return (head_pose, antennas, 0.0)
+
+            # Keep body_yaw at neutral position
+            body_yaw = self.neutral_body_yaw
+
+        return (head_pose, antennas, body_yaw)
 
 
 class DanceQueueMove(Move):
@@ -743,12 +751,23 @@ class MovementManager:
             idle_for = current_time - self.state.last_activity_time
             if idle_for >= self.idle_inactivity_delay:
                 try:
-                    _, current_ant = self.current_robot.get_current_joint_positions()
-                    current_head = self.current_robot.get_current_head_pose()
-                    
+                    # Use last_primary_pose to avoid including face tracking offsets
+                    # get_current_head_pose() returns combined pose (primary + secondary)
+                    # which would cause double application of face tracking offsets
+                    if self.state.last_primary_pose is not None:
+                        current_head = self.state.last_primary_pose[0]
+                        current_ant = self.state.last_primary_pose[1]
+                        current_body_yaw = self.state.last_primary_pose[2]
+                    else:
+                        # Fallback if no last pose (shouldn't happen normally)
+                        current_joints, current_ant = self.current_robot.get_current_joint_positions()
+                        current_body_yaw = current_joints[0]
+                        current_head = self.current_robot.get_current_head_pose()
+
                     breathing = BreathingMove(
                         interpolation_start_pose=current_head,
                         interpolation_start_antennas=current_ant,
+                        interpolation_start_body_yaw=current_body_yaw,
                         interpolation_duration=1.0,
                     )
                     self.move_queue.append(breathing)
