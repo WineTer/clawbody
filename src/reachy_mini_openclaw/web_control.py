@@ -448,7 +448,7 @@ def launch_web_control(
                         with gr.Row():
                             gr.Markdown("### 📹 摄像头")
                             camera_preview_toggle = gr.Checkbox(
-                                value=True,
+                                value=False,
                                 label="启用预览",
                                 info="关闭可节省资源",
                                 scale=0,
@@ -462,8 +462,8 @@ def launch_web_control(
                             mirror_webcam=False,
                         )
 
-                        # Camera preview state
-                        panel._camera_preview_enabled = True
+                        # Camera preview state (disabled by default)
+                        panel._camera_preview_enabled = False
 
                         def toggle_camera_preview(enabled):
                             """Toggle camera preview on/off."""
@@ -476,7 +476,7 @@ def launch_web_control(
                         def get_camera_frame():
                             """Get current camera frame for display."""
                             # Check if preview is enabled
-                            if not getattr(panel, '_camera_preview_enabled', True):
+                            if not getattr(panel, '_camera_preview_enabled', False):
                                 return None
 
                             try:
@@ -503,8 +503,8 @@ def launch_web_control(
                             outputs=[camera_image],
                         )
 
-                        # Auto-refresh camera
-                        gr.Timer(0.1).tick(
+                        # Auto-refresh camera (20 FPS - realistic for Gradio Web UI)
+                        gr.Timer(0.05).tick(
                             get_camera_frame,
                             outputs=[camera_image],
                             show_progress="hidden",
@@ -784,7 +784,7 @@ def launch_web_control(
                         with gr.Row():
                             gr.Markdown("#### 📹 摄像头预览")
                             control_camera_toggle = gr.Checkbox(
-                                value=True,
+                                value=False,
                                 label="启用",
                                 scale=0,
                             )
@@ -798,8 +798,8 @@ def launch_web_control(
                             height=350,
                         )
 
-                        # Control page camera preview state
-                        panel._control_camera_enabled = True
+                        # Control page camera preview state (disabled by default)
+                        panel._control_camera_enabled = False
 
                         def toggle_control_camera(enabled):
                             """Toggle control page camera preview."""
@@ -808,7 +808,7 @@ def launch_web_control(
 
                         def get_control_camera_frame():
                             """Get camera frame for control page."""
-                            if not getattr(panel, '_control_camera_enabled', True):
+                            if not getattr(panel, '_control_camera_enabled', False):
                                 return None
                             try:
                                 if panel.state.voice_handler is None:
@@ -833,7 +833,8 @@ def launch_web_control(
                             outputs=[control_camera_image],
                         )
 
-                        gr.Timer(0.1).tick(
+                        # Auto-refresh camera (20 FPS - realistic for Gradio Web UI)
+                        gr.Timer(0.05).tick(
                             get_control_camera_frame,
                             outputs=[control_camera_image],
                             show_progress="hidden",
