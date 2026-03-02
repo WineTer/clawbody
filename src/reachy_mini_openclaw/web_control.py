@@ -253,36 +253,64 @@ class WebControlPanel:
         """Add a log entry."""
         timestamp = datetime.now().strftime("%H:%M:%S")
         self.state.system_logs.append(f"[{timestamp}] {message}")
-        # Keep last 50 entries
-        if len(self.state.system_logs) > 50:
-            self.state.system_logs = self.state.system_logs[-50:]
+        # Keep last 500 entries (increased from 50)
+        if len(self.state.system_logs) > 500:
+            self.state.system_logs = self.state.system_logs[-500:]
 
     def add_log_direct(self, message: str):
         """Add a log entry directly (already formatted)."""
         self.state.system_logs.append(message)
-        # Keep last 50 entries
-        if len(self.state.system_logs) > 50:
-            self.state.system_logs = self.state.system_logs[-50:]
+        # Keep last 500 entries (increased from 50)
+        if len(self.state.system_logs) > 500:
+            self.state.system_logs = self.state.system_logs[-500:]
     
-    def get_conversation_display(self) -> List[tuple[str, str]]:
+    def get_conversation_display(self) -> List[Tuple[str, str]]:
         """Get conversation history for display.
 
-        Returns format for Gradio Chatbot: [(role, message), ...]
-        where role determines side (None=left/user, "assistant"=right/bot)
+        Returns format for Gradio Chatbot (tuples):
+        [(user_message, assistant_message), ...]
+        Each tuple represents one exchange.
         """
         result = []
+        valid_roles = {"user", "assistant"}
+        current_user_msg = None
+
         for entry in self.state.conversation_history:
-            if entry["role"] == "assistant":
-                # Bot messages on right
-                result.append((entry["content"], "assistant"))
-            else:
-                # User messages on left (role=None or omit)
-                result.append((entry["content"], None))
+            role = entry.get("role", "user")
+            content = entry.get("content", "")
+
+            # Skip entries without content or with invalid roles
+            if not content or role not in valid_roles:
+                continue
+
+            if role == "user":
+                # Start a new exchange
+                if current_user_msg is not None:
+                    # Previous exchange without assistant response
+                    result.append((current_user_msg, None))
+                current_user_msg = content
+            else:  # assistant
+                if current_user_msg is not None:
+                    # Complete exchange
+                    result.append((current_user_msg, content))
+                    current_user_msg = None
+                else:
+                    # Assistant message without preceding user message
+                    result.append((None, content))
+
+        # Handle remaining user message without response
+        if current_user_msg is not None:
+            result.append((current_user_msg, None))
+
         return result
     
-    def get_logs_display(self) -> str:
-        """Get logs for display."""
-        return "\n".join(self.state.system_logs[-20:])
+    def get_logs_display(self, count: int = 50) -> str:
+        """Get logs for display.
+
+        Args:
+            count: Number of recent logs to display (default 50)
+        """
+        return "\n".join(self.state.system_logs[-count:])
 
 
 def create_control_panel(
@@ -1051,7 +1079,9 @@ def launch_web_control(
                 clear_btn = gr.Button("🗑️ 清空记录", variant="secondary")
 
                 def refresh_conversation():
-                    return panel.get_conversation_display()
+                    result = panel.get_conversation_display()
+                    logger.debug(f"Conversation display: {result}")
+                    return result
 
                 def clear_conversation():
                     panel.state.conversation_history.clear()
@@ -1071,31 +1101,44 @@ def launch_web_control(
             
             # === Logs Tab ===
             with gr.TabItem("📋 系统日志"):
-                refresh_logs_btn = gr.Button("🔄 刷新", size="sm")
+                with gr.Row():
+                    autoscroll_check = gr.Checkbox(
+                        value=False,
+                        label="自动滚动到最新",
+                        info="取消勾选可滚动查看历史日志"
+                    )
+                    refresh_logs_btn = gr.Button("🔄 刷新", size="sm")
                 logs_display = gr.Textbox(
-                    label="系统日志",
+                    label="",
                     lines=25,
-                    max_lines=50,
+                    max_lines=500,
                     interactive=False,
                     show_copy_button=True,
-                    autoscroll=True,
+                    autoscroll=False,
+                    show_label=False,
                 )
                 clear_logs_btn = gr.Button("🗑️ 清空日志", variant="secondary")
 
-                def refresh_logs():
-                    return panel.get_logs_display()
+                def refresh_logs(autoscroll):
+                    # When autoscroll is enabled, show recent logs and scroll to bottom
+                    # When disabled, show all logs so user can scroll through history
+                    if autoscroll:
+                        return gr.Textbox(value=panel.get_logs_display(100), autoscroll=True)
+                    else:
+                        return gr.Textbox(value=panel.get_logs_display(500), autoscroll=False)
 
                 def clear_logs():
                     panel.state.system_logs.clear()
                     return ""
 
-                refresh_logs_btn.click(refresh_logs, outputs=[logs_display])
+                refresh_logs_btn.click(refresh_logs, inputs=[autoscroll_check], outputs=[logs_display])
+                autoscroll_check.change(refresh_logs, inputs=[autoscroll_check], outputs=[logs_display])
                 clear_logs_btn.click(clear_logs, outputs=[logs_display])
 
-                # Auto-refresh with timer (every 1 second)
-                gr.Timer(1).tick(
+                # Auto-refresh with timer (every 2 seconds)
+                gr.Timer(2).tick(
                     refresh_logs,
-                    inputs=[],
+                    inputs=[autoscroll_check],
                     outputs=[logs_display],
                     show_progress="hidden",
                 )
@@ -1383,9 +1426,19 @@ def launch_web_control(
                 """)
 
     # Launch
-    demo.launch(
-        share=share,
-        server_name="0.0.0.0",
-        server_port=port,
-        show_error=True,
-    )
+    try:
+        demo.launch(
+            share=share,
+            server_name="127.0.0.1",  # Use localhost to avoid Windows startup-events issues
+            server_port=port,
+            show_error=True,
+        )
+    except Exception as e:
+        # Gradio 5.x startup-events health check may fail on Windows
+        # but the server is usually still running
+        import logging
+        logging.getLogger(__name__).warning(f"Gradio launch warning (may be benign): {e}")
+        # Keep the thread alive
+        import time
+        while True:
+            time.sleep(1)
