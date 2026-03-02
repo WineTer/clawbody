@@ -72,6 +72,11 @@ custom_voices.json
 search_result.txt
 nul
 
+# Local startup scripts (paths are machine-specific)
+start_no_vision.bat
+start_vision.bat
+restart_simple.bat
+
 # Subprojects and unrelated code
 decoration-ai/
 sauc_python/
