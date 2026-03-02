@@ -347,54 +347,263 @@ def launch_web_control(
     port: int = 7861,
 ) -> None:
     """Launch the web control panel."""
-    
-    # Custom CSS for better styling
+
+    # Custom CSS for modern styling
     custom_css = """
+    /* Main container */
+    .main {
+        max-width: 1400px !important;
+    }
+
+    /* Status indicators */
     .status-running { background-color: #d4edda !important; }
     .status-stopped { background-color: #f8d7da !important; }
+
+    /* Chat bubbles */
     .chat-user { text-align: right; }
     .chat-bot { text-align: left; }
+
+    /* Card styling */
+    .card {
+        border-radius: 12px;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        padding: 16px;
+        margin-bottom: 16px;
+    }
+
+    /* Quick action buttons */
+    .quick-btn {
+        min-width: 100px;
+    }
+
+    /* Status badge */
+    .status-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 12px;
+        border-radius: 20px;
+        font-size: 14px;
+    }
+    .status-online { background: #dcfce7; color: #166534; }
+    .status-offline { background: #fee2e2; color: #991b1b; }
+
+    /* Control buttons grid */
+    .control-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+        max-width: 300px;
+    }
+
+    /* Recording button pulse */
+    @keyframes pulse {
+        0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+        70% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+        100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+    }
+    .recording-pulse {
+        animation: pulse 1.5s infinite;
+    }
     """
-    
+
+    # Create theme
+    theme = gr.themes.Soft(
+        primary_hue="indigo",
+        secondary_hue="slate",
+        neutral_hue="slate",
+    )
+
     with gr.Blocks(
         title="🤖 ClawBody 控制面板",
-        theme=gr.themes.Soft(),
+        theme=theme,
         css=custom_css,
     ) as demo:
-        
-        # Header
-        gr.Markdown("""
-        # 🤖 ClawBody 控制面板
-        
-        实时控制你的 Reachy Mini 机器人助手
-        """)
-        
-        # Status bar
+
+        # Compact Header
         with gr.Row():
+            gr.Markdown("""
+            # 🤖 ClawBody
+            """)
+            with gr.Column(scale=3):
+                pass  # Spacer
             status_indicator = gr.HTML(
-                value='<span style="color: green;">●</span> 运行中',
-                label="状态",
+                value='<span class="status-badge status-online">● 在线</span>',
+                elem_classes=["status-badge"],
             )
-            current_personality = gr.Textbox(
-                value="Clawson (默认)",
-                label="当前人格",
-                interactive=False,
-                scale=1,
-            )
-            asr_status = gr.HTML(
-                value='<span style="color: green;">●</span> ASR 开启',
-                label="语音识别",
-            )
-            tts_status = gr.HTML(
-                value='<span style="color: green;">●</span> TTS 开启',
-                label="语音合成",
-            )
-        
-        # Main tabs
+
+        # Main tabs with new structure
         with gr.Tabs():
-            
-            # === Personality Tab ===
-            with gr.TabItem("🎭 人格控制"):
+
+            # ========================================
+            # 🏠 首页 - 仪表盘
+            # ========================================
+            with gr.TabItem("🏠 首页"):
+                gr.Markdown("## 📊 仪表盘")
+
+                with gr.Row():
+                    # 左侧：摄像头预览
+                    with gr.Column(scale=2):
+                        gr.Markdown("### 📹 摄像头")
+                        camera_image = gr.Image(
+                            label="",
+                            show_label=False,
+                            interactive=False,
+                            streaming=True,
+                            mirror_webcam=False,
+                        )
+
+                        def get_camera_frame():
+                            """Get current camera frame for display."""
+                            try:
+                                if panel.state.voice_handler is None:
+                                    return None
+                                deps = getattr(panel.state.voice_handler, 'deps', None)
+                                if deps is None:
+                                    return None
+                                camera_worker = getattr(deps, 'camera_worker', None)
+                                if camera_worker is None:
+                                    return None
+                                frame = camera_worker.get_latest_frame()
+                                return frame
+                            except Exception as e:
+                                logger.debug(f"Camera frame error: {e}")
+                                return None
+
+                        # Auto-refresh camera
+                        gr.Timer(0.1).tick(
+                            get_camera_frame,
+                            outputs=[camera_image],
+                            show_progress="hidden",
+                        )
+
+                    # 右侧：状态信息
+                    with gr.Column(scale=1):
+                        gr.Markdown("### 📊 系统状态")
+
+                        dashboard_status = gr.HTML(label="")
+
+                        def update_dashboard():
+                            """Update dashboard status display."""
+                            status_items = []
+
+                            # Robot connection
+                            if panel.state.robot:
+                                status_items.append("🤖 **机器人**: ✅ 已连接")
+                            else:
+                                status_items.append("🤖 **机器人**: ❌ 未连接")
+
+                            # ASR status
+                            if panel.state.asr_enabled:
+                                status_items.append("🎤 **语音识别**: ✅ 开启")
+                            else:
+                                status_items.append("🎤 **语音识别**: ⏹️ 关闭")
+
+                            # TTS status
+                            if panel.state.tts_enabled:
+                                status_items.append("🔊 **语音合成**: ✅ 开启")
+                            else:
+                                status_items.append("🔊 **语音合成**: ⏹️ 关闭")
+
+                            # Face tracking
+                            if panel.state.face_tracking_enabled:
+                                status_items.append("👀 **人脸追踪**: ✅ 开启")
+                            else:
+                                status_items.append("👀 **人脸追踪**: ⏹️ 关闭")
+
+                            # Current personality
+                            personality_name = PERSONALITIES.get(panel.state.current_personality, {}).get("name", panel.state.current_personality)
+                            status_items.append(f"🎭 **当前人格**: {personality_name}")
+
+                            # Conversation count
+                            msg_count = len(panel.state.conversation_history)
+                            status_items.append(f"💬 **对话消息**: {msg_count} 条")
+
+                            html = "<div style='line-height: 2;'>"
+                            for item in status_items:
+                                html += f"<p>{item}</p>"
+                            html += "</div>"
+                            return html
+
+                        gr.Timer(2).tick(
+                            update_dashboard,
+                            outputs=[dashboard_status],
+                            show_progress="hidden",
+                        )
+
+                # 快速操作
+                gr.Markdown("### 🎯 快速操作")
+                with gr.Row():
+                    quick_hello = gr.Button("👋 打招呼", size="lg", variant="primary")
+                    quick_dance = gr.Button("💃 跳舞", size="lg")
+                    quick_look = gr.Button("👀 看我", size="lg")
+                    quick_joke = gr.Button("😂 讲笑话", size="lg")
+
+                quick_result = gr.Textbox(label="结果", interactive=False, lines=2)
+
+                # Quick command handlers
+                def send_quick_command(cmd):
+                    if panel.state.voice_handler:
+                        try:
+                            loop = asyncio.new_event_loop()
+                            asyncio.set_event_loop(loop)
+                            if loop.is_running():
+                                asyncio.run_coroutine_threadsafe(
+                                    panel.state.voice_handler.inject_command(cmd),
+                                    loop
+                                )
+                            else:
+                                loop.run_until_complete(
+                                    panel.state.voice_handler.inject_command(cmd)
+                                )
+                            return f"✅ 已发送: {cmd}"
+                        except Exception as e:
+                            return f"❌ 发送失败: {e}"
+                    return "❌ 语音处理器未连接"
+
+                quick_hello.click(lambda: send_quick_command("打招呼"), outputs=[quick_result])
+                quick_dance.click(lambda: send_quick_command("跳个舞"), outputs=[quick_result])
+                quick_look.click(lambda: send_quick_command("看看我"), outputs=[quick_result])
+                quick_joke.click(lambda: send_quick_command("讲个笑话"), outputs=[quick_result])
+
+            # ========================================
+            # 💬 对话 - 对话记录 + 快捷命令
+            # ========================================
+            with gr.TabItem("💬 对话"):
+                gr.Markdown("## 💬 对话记录")
+
+                conversation_display = gr.Chatbot(
+                    label="",
+                    height=500,
+                    show_copy_button=True,
+                    bubble_full_width=False,
+                )
+
+                with gr.Row():
+                    refresh_conversation_btn = gr.Button("🔄 刷新", size="sm")
+                    clear_conversation_btn = gr.Button("🗑️ 清空", variant="secondary", size="sm")
+
+                def refresh_conversation():
+                    return panel.get_conversation_display()
+
+                def clear_conversation():
+                    panel.state.conversation_history.clear()
+                    panel.add_log("对话记录已清空")
+                    return []
+
+                refresh_conversation_btn.click(refresh_conversation, outputs=[conversation_display])
+                clear_conversation_btn.click(clear_conversation, outputs=[conversation_display])
+
+                gr.Timer(1).tick(
+                    refresh_conversation,
+                    outputs=[conversation_display],
+                    show_progress="hidden",
+                )
+
+            # ========================================
+            # 🎭 人格 - 人格选择和自定义
+            # ========================================
+            with gr.TabItem("🎭 人格"):
                 gr.Markdown("### 选择机器人人格")
                 
                 personality_grid = gr.Dataframe(
@@ -473,433 +682,11 @@ def launch_web_control(
                     inputs=[custom_name, custom_prompt],
                     outputs=[custom_result],
                 )
-            
-            # === Voice Control Tab ===
-            with gr.TabItem("🎤 语音控制"):
-                gr.Markdown("### 语音识别与合成设置")
-                
-                with gr.Row():
-                    with gr.Column():
-                        gr.Markdown("#### 语音识别 (ASR)")
-                        asr_toggle = gr.Checkbox(
-                            value=True,
-                            label="启用语音识别",
-                            info="开启后机器人可以听懂你的话",
-                        )
-                        asr_status_text = gr.Textbox(
-                            value="✅ ASR 已启用",
-                            label="状态",
-                            interactive=False,
-                        )
 
-                    with gr.Column():
-                        gr.Markdown("#### 语音合成 (TTS)")
-                        tts_toggle = gr.Checkbox(
-                            value=True,
-                            label="启用语音合成",
-                            info="开启后机器人会说话",
-                        )
-                        tts_status_text = gr.Textbox(
-                            value="✅ TTS 已启用",
-                            label="状态",
-                            interactive=False,
-                        )
-
-                    with gr.Column():
-                        gr.Markdown("#### 人脸追踪")
-                        face_tracking_toggle = gr.Checkbox(
-                            value=True,
-                            label="启用人脸追踪",
-                            info="开启后机器人会自动看向人脸",
-                        )
-                        face_tracking_status_text = gr.Textbox(
-                            value="✅ 人脸追踪已启用",
-                            label="状态",
-                            interactive=False,
-                        )
-
-                # Voice type selection
-                # Load custom voices from file
-                custom_voices = load_custom_voices()
-                panel.add_log(f"已加载 {len(custom_voices)} 个自定义音色")
-
-                voice_type_choices = [
-                    ("灿灿 - Mars", "zh_female_cancan_mars_bigtts"),
-                    ("元青幽游 - Moon", "zh_female_yuanqinvyou_moon_bigtts"),
-                    ("代梦传美 - Moon", "zh_female_daimengchuanmei_moon_bigtts"),
-                    ("云希", "zh_male_yunxi_default_bigtts"),
-                    ("晓晓", "zh_female_xiaoxiao_bigtts"),
-                    ("云扬", "zh_male_yunyang_mars_bigtts"),
-                ]
-                # Add custom voices to choices
-                voice_type_choices.extend(custom_voices)
-
-                voice_type_select = gr.Dropdown(
-                    choices=[name for name, _ in voice_type_choices],
-                    value="灿灿 - Mars",
-                    label="预设音色",
-                    info="切换机器人的声音风格",
-                    allow_custom_value=True,
-                )
-                apply_voice_btn = gr.Button("🎵 应用音色", variant="primary", size="sm")
-                voice_result = gr.Textbox(label="音色状态", interactive=False, scale=2)
-
-                gr.Markdown("#### 自定义音色")
-                custom_voice_code = gr.Textbox(
-                    label="音色代码",
-                    placeholder="输入火山引擎TTS音色代码，如: zh_female_daimengchuanmei_moon_bigtts",
-                    info="可在火山引擎控制台查看完整音色列表",
-                )
-                custom_voice_name = gr.Textbox(
-                    label="音色名称",
-                    placeholder="给这个音色起个名字，如: 自定义女声",
-                )
-                add_custom_voice_btn = gr.Button("➕ 添加自定义音色", size="sm")
-                custom_voice_result = gr.Textbox(label="添加结果", interactive=False)
-
-                with gr.Row():
-                    with gr.Column():
-                        gr.Markdown("#### 自动回复")
-                        auto_reply_toggle = gr.Checkbox(
-                            value=True,
-                            label="启用自动回复",
-                            info="开启后机器人会自动回应",
-                        )
-                
-                gr.Markdown("### 快捷语音命令")
-                with gr.Row():
-                    quick_hello = gr.Button("👋 打招呼", size="sm")
-                    quick_dance = gr.Button("💃 跳个舞", size="sm")
-                    quick_look = gr.Button("👀 看看我", size="sm")
-                    quick_joke = gr.Button("😄 讲笑话", size="sm")
-                    quick_face_tracking_test = gr.Button("👁️ 测试人脸追踪", size="sm", variant="primary")
-
-                quick_result = gr.Textbox(label="命令结果", interactive=False)
-
-                gr.Markdown("---")
-                gr.Markdown("### 📊 实时状态监控")
-
-                tracking_status_display = gr.Textbox(
-                    label="人脸追踪状态",
-                    value="点击刷新查看状态",
-                    interactive=False,
-                    lines=8
-                )
-                refresh_tracking_status = gr.Button("🔄 刷新状态", size="sm")
-
-                def get_tracking_status():
-                    """Get detailed face tracking status."""
-                    try:
-                        if not panel.state.voice_handler:
-                            return "❌ Voice handler 未初始化"
-
-                        if not panel.state.voice_handler.deps.camera_worker:
-                            return "❌ 摄像头工作器未连接"
-
-                        camera_worker = panel.state.voice_handler.deps.camera_worker
-
-                        status_lines = []
-                        status_lines.append(f"✅ 摄像头工作器: 已连接")
-
-                        # Check if tracker exists
-                        if camera_worker.head_tracker:
-                            tracker_type = type(camera_worker.head_tracker).__name__
-                            status_lines.append(f"✅ 追踪器类型: {tracker_type}")
-                        else:
-                            status_lines.append("❌ 追踪器: 未初始化")
-                            return "\n".join(status_lines)
-
-                        # Check if tracking is enabled
-                        is_enabled = camera_worker.is_head_tracking_enabled
-                        status_lines.append(f"{'✅' if is_enabled else '❌'} 追踪启用: {'是' if is_enabled else '否'}")
-
-                        # Check if thread is running
-                        if camera_worker._thread and camera_worker._thread.is_alive():
-                            status_lines.append(f"✅ 工作线程: 运行中")
-                        else:
-                            status_lines.append(f"❌ 工作线程: 未运行")
-                            return "\n".join(status_lines)
-
-                        # Check if we have a frame
-                        has_frame = camera_worker.latest_frame is not None
-                        status_lines.append(f"{'✅' if has_frame else '❌'} 摄像头帧: {'有' if has_frame else '无'}")
-
-                        # Get tracking info if available
-                        if has_frame and camera_worker.head_tracker:
-                            frame = camera_worker.latest_frame
-                            status_lines.append(f"📹 帧大小: {frame.shape[1]}x{frame.shape[0]}")
-
-                            # Try to detect a face using correct API
-                            try:
-                                face_center, roll = camera_worker.head_tracker.get_head_position(frame)
-                                if face_center is not None:
-                                    status_lines.append(f"✅ 检测到人脸")
-                                    status_lines.append(f"   位置: x={face_center[0]:.2f}, y={face_center[1]:.2f}")
-                                else:
-                                    status_lines.append("⚠️ 未检测到人脸")
-                            except Exception as e:
-                                status_lines.append(f"❌ 检测错误: {e}")
-                        else:
-                            # No frame - provide more diagnostic info
-                            if not has_frame:
-                                status_lines.append("")
-                                status_lines.append("🔍 摄像头诊断:")
-                                status_lines.append("   可能原因:")
-                                status_lines.append("   1. 机器人使用模拟器且摄像头未启动")
-                                status_lines.append("   2. 摄像头初始化失败")
-                                status_lines.append("   3. ENABLE_CAMERA=false")
-
-                                # Check robot connection
-                                try:
-                                    if hasattr(camera_worker.reachy_mini, 'media'):
-                                        status_lines.append("✅ 机器人 media 对象存在")
-                                        # Try to get frame once to see error
-                                        test_frame = camera_worker.reachy_mini.media.get_frame()
-                                        if test_frame is None:
-                                            status_lines.append("❌ get_frame() 返回 None")
-                                            status_lines.append("   💡 建议: 检查模拟器是否正确启动")
-                                        else:
-                                            status_lines.append(f"✅ 测试帧获取成功: {test_frame.shape}")
-                                    else:
-                                        status_lines.append("❌ 机器人没有 media 属性")
-                                        status_lines.append("   💡 建议: 检查机器人连接")
-                                except Exception as e:
-                                    status_lines.append(f"❌ 检查失败: {e}")
-
-                        # Get current offsets
-                        offsets = camera_worker.get_face_tracking_offsets()
-                        status_lines.append(f"📍 偏移量: x={offsets[0]:.2f}, y={offsets[1]:.2f}, yaw={offsets[5]:.2f}")
-
-                        return "\n".join(status_lines)
-
-                    except Exception as e:
-                        return f"❌ 错误: {e}"
-                
-                def toggle_asr(enabled):
-                    panel.state.asr_enabled = enabled
-                    # Also update the voice handler if available
-                    if panel.state.voice_handler:
-                        panel.state.voice_handler.set_asr_enabled(enabled)
-                    status = "✅ ASR 已启用" if enabled else "⏸️ ASR 已暂停"
-                    panel.add_log(f"ASR {'启用' if enabled else '禁用'}")
-                    return status
-
-                def toggle_tts(enabled):
-                    panel.state.tts_enabled = enabled
-                    # Also update the voice handler if available
-                    if panel.state.voice_handler:
-                        panel.state.voice_handler.set_tts_enabled(enabled)
-                    status = "✅ TTS 已启用" if enabled else "⏸️ TTS 已暂停"
-                    panel.add_log(f"TTS {'启用' if enabled else '禁用'}")
-                    return status
-
-                def toggle_face_tracking(enabled):
-                    panel.state.face_tracking_enabled = enabled
-                    # Update voice handler (which will update camera_worker)
-                    # This is important because voice_handler needs to know the user's preference
-                    # so it doesn't auto-re-enable after TTS if user disabled it
-                    if panel.state.voice_handler:
-                        panel.state.voice_handler.set_face_tracking_enabled(enabled)
-                    elif panel.state.voice_handler and panel.state.voice_handler.deps.camera_worker:
-                        # Fallback if voice_handler doesn't have the method yet
-                        panel.state.voice_handler.deps.camera_worker.set_head_tracking_enabled(enabled)
-
-                    status = "✅ 人脸追踪已启用" if enabled else "⏸️ 人脸追踪已暂停"
-                    panel.add_log(f"人脸追踪 {'启用' if enabled else '禁用'}")
-                    return status
-
-                def toggle_auto_reply(enabled):
-                    panel.state.auto_reply_enabled = enabled
-                    panel.add_log(f"自动回复 {'启用' if enabled else '禁用'}")
-                    return f"{'✅' if enabled else '⏸️'} 自动回复已{'启用' if enabled else '禁用'}"
-
-                def change_voice_type(selected_voice_name):
-                    """Change TTS voice type."""
-                    panel.add_log(f"尝试切换音色: {selected_voice_name}")
-
-                    # Find voice type code from name
-                    voice_type_map = {name: code for name, code in voice_type_choices}
-                    voice_type = voice_type_map.get(selected_voice_name)
-
-                    panel.add_log(f"音色映射: {selected_voice_name} -> {voice_type}")
-
-                    if not voice_type:
-                        return f"❌ 未知音色: {selected_voice_name}"
-
-                    # Check voice handler
-                    if not panel.state.voice_handler:
-                        panel.add_log("错误: voice_handler 未连接")
-                        return "❌ 语音处理器未连接"
-
-                    panel.add_log(f"voice_handler 类型: {type(panel.state.voice_handler)}")
-
-                    # Try to update voice handler TTS
-                    if hasattr(panel.state.voice_handler, '_tts'):
-                        tts = panel.state.voice_handler._tts
-                        panel.add_log(f"TTS 对象: {type(tts)}")
-
-                        if hasattr(tts, 'set_voice_type'):
-                            try:
-                                tts.set_voice_type(voice_type)
-                                panel.add_log(f"✅ 音色已切换: {selected_voice_name} ({voice_type})")
-                                return f"✅ 音色已切换: {selected_voice_name}"
-                            except Exception as e:
-                                panel.add_log(f"切换音色异常: {e}")
-                                import traceback
-                                traceback.print_exc()
-                                return f"❌ 切换失败: {e}"
-                        else:
-                            panel.add_log("错误: TTS 对象没有 set_voice_type 方法")
-                            return "❌ 当前TTS不支持动态切换音色"
-                    else:
-                        panel.add_log("错误: voice_handler 没有 _tts 属性")
-                        return "❌ 语音处理器配置错误"
-
-                    return "❌ 未知错误"
-
-                def add_custom_voice(voice_code, voice_name):
-                    """Add custom voice type to the dropdown."""
-                    if not voice_code or not voice_name:
-                        return "❌ 请填写音色代码和名称"
-
-                    # Save to file for persistence
-                    if not save_custom_voice(voice_name, voice_code):
-                        return "❌ 保存音色失败"
-
-                    # Add to voice type choices
-                    voice_type_choices.append((voice_name, voice_code))
-
-                    # Update dropdown with new choices and select the new voice
-                    new_choices = [name for name, _ in voice_type_choices]
-                    panel.add_log(f"添加自定义音色: {voice_name} ({voice_code})")
-                    panel.add_log(f"当前音色列表: {new_choices}")
-
-                    # Use gr.update() to update existing dropdown
-                    return (
-                        gr.update(choices=new_choices, value=voice_name),
-                        f"✅ 已添加自定义音色: {voice_name} (重启后仍会保留)"
-                    )
-
-                def send_quick_command(cmd):
-                    """Send a quick command to the voice handler."""
-                    panel.add_log(f"快捷命令: {cmd}")
-                    if panel.state.voice_handler:
-                        try:
-                            # Create a new event loop for async call
-                            import asyncio
-                            try:
-                                loop = asyncio.get_event_loop()
-                            except RuntimeError:
-                                loop = asyncio.new_event_loop()
-                                asyncio.set_event_loop(loop)
-                            
-                            if loop.is_running():
-                                # Schedule the coroutine
-                                asyncio.create_task(
-                                    panel.state.voice_handler.inject_command(cmd)
-                                )
-                            else:
-                                # Run the coroutine
-                                loop.run_until_complete(
-                                    panel.state.voice_handler.inject_command(cmd)
-                                )
-                            return f"✅ 已发送命令: {cmd}"
-                        except Exception as e:
-                            panel.add_log(f"命令错误: {e}")
-                            return f"❌ 发送失败: {e}"
-                    return "❌ 语音处理器未连接"
-
-                def test_face_tracking():
-                    """Test face tracking functionality."""
-
-                    panel.add_log("=== 开始人脸追踪诊断 ===")
-
-                    # Step 1: Check if voice handler exists
-                    if not panel.state.voice_handler:
-                        return "❌ Voice handler 未初始化\n系统可能正在启动中，请稍后重试"
-
-                    # Step 2: Check if camera worker is available
-                    if not panel.state.voice_handler.deps.camera_worker:
-                        return "❌ 摄像头工作器未连接\n可能原因: ENABLE_CAMERA=false"
-
-                    camera_worker = panel.state.voice_handler.deps.camera_worker
-                    panel.add_log("✅ 摄像头工作器已连接")
-
-                    # Step 3: Check if head tracker is initialized
-                    if not camera_worker.head_tracker:
-                        panel.add_log("❌ 人脸追踪器未初始化")
-                        panel.add_log("🔍 可能原因:")
-                        panel.add_log("   1. YOLO 依赖未安装 (ultralytics, supervision)")
-                        panel.add_log("   2. 初始化时出现错误")
-                        panel.add_log("   3. ENABLE_FACE_TRACKING=false")
-
-                        # Try to get more info
-                        try:
-                            import ultralytics
-                            panel.add_log("✅ ultralytics 已安装")
-                        except ImportError:
-                            panel.add_log("❌ ultralytics 未安装 - 运行: uv sync")
-
-                        try:
-                            import supervision
-                            panel.add_log("✅ supervision 已安装")
-                        except ImportError:
-                            panel.add_log("❌ supervision 未安装 - 运行: uv sync")
-
-                        return "❌ 人脸追踪器未初始化\n请运行 uv sync 安装依赖"
-
-                    panel.add_log(f"✅ 追踪器类型: {type(camera_worker.head_tracker).__name__}")
-
-                    # Step 4: Enable face tracking
-                    camera_worker.set_head_tracking_enabled(True)
-                    panel.state.face_tracking_enabled = True
-
-                    panel.add_log("✅ 人脸追踪已启用")
-                    panel.add_log("📍 机器人将自动追踪人脸")
-                    panel.add_log("📹 测试步骤:")
-                    panel.add_log("   1. 在摄像头前移动")
-                    panel.add_log("   2. 机器人头部应该跟随你移动")
-                    panel.add_log("   3. 移出范围后头部会回归中性位置")
-                    panel.add_log("   4. 再次出现会重新追踪")
-
-                    # Get current tracking status
-                    is_enabled = camera_worker.is_head_tracking_enabled
-                    has_tracker = camera_worker.head_tracker is not None
-
-                    status = f"✅ 测试成功！\n\n追踪状态: {'启用' if is_enabled else '禁用'}\n追踪器类型: {type(camera_worker.head_tracker).__name__ if has_tracker else '无'}\n\n现在可以测试人脸追踪功能了"
-
-                    return status
-
-                asr_toggle.change(toggle_asr, inputs=[asr_toggle], outputs=[asr_status_text])
-                tts_toggle.change(toggle_tts, inputs=[tts_toggle], outputs=[tts_status_text])
-                face_tracking_toggle.change(toggle_face_tracking, inputs=[face_tracking_toggle], outputs=[face_tracking_status_text])
-                auto_reply_toggle.change(toggle_auto_reply, inputs=[auto_reply_toggle], outputs=[quick_result])
-
-                apply_voice_btn.click(change_voice_type, inputs=[voice_type_select], outputs=[voice_result])
-
-                add_custom_voice_btn.click(
-                    add_custom_voice,
-                    inputs=[custom_voice_code, custom_voice_name],
-                    outputs=[voice_type_select, custom_voice_result]
-                )
-
-                quick_hello.click(lambda: send_quick_command("打招呼"), outputs=[quick_result])
-                quick_dance.click(lambda: send_quick_command("跳个舞"), outputs=[quick_result])
-                quick_look.click(lambda: send_quick_command("看看我"), outputs=[quick_result])
-                quick_joke.click(lambda: send_quick_command("讲个笑话"), outputs=[quick_result])
-                quick_face_tracking_test.click(test_face_tracking, outputs=[quick_result])
-                refresh_tracking_status.click(get_tracking_status, outputs=[tracking_status_display])
-
-                # Auto-refresh tracking status every 2 seconds
-                gr.Timer(2).tick(
-                    get_tracking_status,
-                    inputs=[],
-                    outputs=[tracking_status_display],
-                    show_progress="hidden",
-                )
-            
-            # === Robot Control Tab ===
-            with gr.TabItem("🦾 机器人控制"):
+            # ========================================
+            # 🦾 控制 - 机器人控制
+            # ========================================
+            with gr.TabItem("🦾 控制"):
                 gr.Markdown("### 手动控制机器人")
                 
                 with gr.Row():
@@ -1066,39 +853,134 @@ def launch_web_control(
                 antennas_btn.click(move_antennas, inputs=[left_antenna, right_antenna], outputs=[control_result])
                 emotion_btn.click(do_emotion, inputs=[emotion_select], outputs=[control_result])
                 dance_btn.click(do_dance, inputs=[dance_select], outputs=[control_result])
-            
-            # === Conversation Tab ===
-            with gr.TabItem("💬 对话记录"):
-                refresh_btn = gr.Button("🔄 刷新", size="sm")
-                conversation_display = gr.Chatbot(
-                    label="对话历史",
-                    height=500,
-                    show_copy_button=True,
-                    bubble_full_width=False,
+
+            # === Video Recording Tab ===
+            with gr.TabItem("📹 视频录制"):
+                gr.Markdown("### 录制带声音的视频")
+                gr.Markdown("录制摄像头画面和麦克风音频，保存为 MP4 文件")
+
+                with gr.Row():
+                    record_start_btn = gr.Button("🔴 开始录制", variant="primary", size="lg")
+                    record_stop_btn = gr.Button("⏹️ 停止录制", variant="secondary", size="lg", interactive=False)
+
+                recording_status = gr.Textbox(
+                    label="录制状态",
+                    value="待命中",
+                    interactive=False,
                 )
-                clear_btn = gr.Button("🗑️ 清空记录", variant="secondary")
 
-                def refresh_conversation():
-                    result = panel.get_conversation_display()
-                    logger.debug(f"Conversation display: {result}")
-                    return result
+                recording_info = gr.Markdown("""
+                **录制信息:**
+                - 视频帧率: 20 FPS
+                - 音频采样率: 16 kHz
+                - 保存目录: `recordings/`
+                """)
 
-                def clear_conversation():
-                    panel.state.conversation_history.clear()
-                    panel.add_log("对话记录已清空")
-                    return []
+                recordings_list = gr.Dataframe(
+                    headers=["文件名", "创建时间"],
+                    label="已录制的视频",
+                    interactive=False,
+                )
 
-                refresh_btn.click(refresh_conversation, outputs=[conversation_display])
-                clear_btn.click(clear_conversation, outputs=[conversation_display])
+                refresh_recordings_btn = gr.Button("🔄 刷新列表")
 
-                # Auto-refresh with timer (every 1 second)
+                # Video recorder instance (initialized lazily)
+                panel._video_recorder = None
+
+                def get_video_recorder():
+                    """Get or create video recorder instance."""
+                    if panel._video_recorder is None:
+                        if panel.state.voice_handler and panel.state.voice_handler.deps.camera_worker:
+                            from reachy_mini_openclaw.video_recorder import VideoRecorder
+                            panel._video_recorder = VideoRecorder(
+                                camera_worker=panel.state.voice_handler.deps.camera_worker,
+                                output_dir=str(Path(__file__).parent.parent.parent / "recordings")
+                            )
+                    return panel._video_recorder
+
+                def start_recording():
+                    recorder = get_video_recorder()
+                    if recorder is None:
+                        return "❌ 录像器未初始化 (摄像头未连接)", gr.Button(interactive=True), gr.Button(interactive=False)
+
+                    if recorder.is_recording:
+                        return "⚠️ 已经在录制中", gr.Button(interactive=False), gr.Button(interactive=True)
+
+                    output_path = recorder.start_recording()
+                    panel.add_log(f"开始录制视频: {output_path}")
+                    return f"🔴 录制中...\n保存到: {output_path}", gr.Button(interactive=False), gr.Button(interactive=True)
+
+                def stop_recording():
+                    recorder = get_video_recorder()
+                    if recorder is None:
+                        return "❌ 录像器未初始化", gr.Button(interactive=True), gr.Button(interactive=False)
+
+                    if not recorder.is_recording:
+                        return "⚠️ 未在录制", gr.Button(interactive=True), gr.Button(interactive=False)
+
+                    output_path = recorder.stop_recording()
+                    panel.add_log(f"录制完成: {output_path}")
+
+                    if output_path:
+                        return f"✅ 录制完成!\n保存到: {output_path}", gr.Button(interactive=True), gr.Button(interactive=False)
+                    else:
+                        return "❌ 录制失败", gr.Button(interactive=True), gr.Button(interactive=False)
+
+                def list_recordings():
+                    """List all recorded videos."""
+                    recordings_dir = Path(__file__).parent.parent.parent / "recordings"
+                    if not recordings_dir.exists():
+                        return []
+
+                    files = []
+                    for f in sorted(recordings_dir.glob("*.mp4"), key=lambda x: x.stat().st_mtime, reverse=True):
+                        mtime = datetime.fromtimestamp(f.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+                        files.append([f.name, mtime])
+
+                    return files[:20]  # Show last 20 recordings
+
+                def update_recording_status():
+                    """Update recording status display."""
+                    recorder = get_video_recorder()
+                    if recorder is None:
+                        return "待命中 (摄像头未连接)"
+
+                    status = recorder.get_recording_status()
+                    if status["is_recording"]:
+                        duration = status.get("duration_seconds", 0)
+                        return f"🔴 录制中... {int(duration)}秒, {status['video_frames']}帧"
+                    else:
+                        return "待命中"
+
+                record_start_btn.click(
+                    start_recording,
+                    outputs=[recording_status, record_start_btn, record_stop_btn]
+                )
+
+                record_stop_btn.click(
+                    stop_recording,
+                    outputs=[recording_status, record_start_btn, record_stop_btn]
+                )
+
+                refresh_recordings_btn.click(list_recordings, outputs=[recordings_list])
+
+                # Auto-refresh recording status every second
                 gr.Timer(1).tick(
-                    refresh_conversation,
-                    inputs=[],
-                    outputs=[conversation_display],
+                    update_recording_status,
+                    outputs=[recording_status],
                     show_progress="hidden",
                 )
-            
+
+                # Auto-refresh recordings list every 5 seconds
+                gr.Timer(5).tick(
+                    list_recordings,
+                    outputs=[recordings_list],
+                    show_progress="hidden",
+                )
+
+            # ========================================
+            # 📋 日志
+            # ========================================
             # === Logs Tab ===
             with gr.TabItem("📋 系统日志"):
                 with gr.Row():
@@ -1143,8 +1025,87 @@ def launch_web_control(
                     show_progress="hidden",
                 )
             
-            # === Settings Tab ===
+            # ========================================
+            # ⚙️ 设置
+            # ========================================
             with gr.TabItem("⚙️ 设置"):
+                gr.Markdown("## ⚙️ 系统设置")
+
+                # 功能开关
+                gr.Markdown("### 🎛️ 功能开关")
+                with gr.Row():
+                    with gr.Column(scale=1):
+                        asr_toggle = gr.Checkbox(
+                            value=True,
+                            label="🎤 语音识别 (ASR)",
+                            info="开启后机器人可以听懂你的话",
+                        )
+                        asr_status_text = gr.Textbox(value="✅ 已启用", interactive=False, show_label=False)
+
+                    with gr.Column(scale=1):
+                        tts_toggle = gr.Checkbox(
+                            value=True,
+                            label="🔊 语音合成 (TTS)",
+                            info="开启后机器人会说话",
+                        )
+                        tts_status_text = gr.Textbox(value="✅ 已启用", interactive=False, show_label=False)
+
+                    with gr.Column(scale=1):
+                        face_tracking_toggle = gr.Checkbox(
+                            value=True,
+                            label="👀 人脸追踪",
+                            info="开启后机器人会自动看向人脸",
+                        )
+                        face_tracking_status_text = gr.Textbox(value="✅ 已启用", interactive=False, show_label=False)
+
+                    with gr.Column(scale=1):
+                        auto_reply_toggle = gr.Checkbox(
+                            value=True,
+                            label="💬 自动回复",
+                            info="开启后机器人会自动回应",
+                        )
+                        auto_reply_status_text = gr.Textbox(value="✅ 已启用", interactive=False, show_label=False)
+
+                # Toggle functions
+                def toggle_asr(enabled):
+                    panel.state.asr_enabled = enabled
+                    if panel.state.voice_handler:
+                        panel.state.voice_handler.set_asr_enabled(enabled)
+                    status = "✅ 已启用" if enabled else "⏸️ 已暂停"
+                    panel.add_log(f"ASR {'启用' if enabled else '禁用'}")
+                    return status
+
+                def toggle_tts(enabled):
+                    panel.state.tts_enabled = enabled
+                    if panel.state.voice_handler:
+                        panel.state.voice_handler.set_tts_enabled(enabled)
+                    status = "✅ 已启用" if enabled else "⏸️ 已暂停"
+                    panel.add_log(f"TTS {'启用' if enabled else '禁用'}")
+                    return status
+
+                def toggle_face_tracking(enabled):
+                    panel.state.face_tracking_enabled = enabled
+                    if panel.state.voice_handler:
+                        panel.state.voice_handler.set_face_tracking_enabled(enabled)
+                    elif panel.state.voice_handler and panel.state.voice_handler.deps.camera_worker:
+                        panel.state.voice_handler.deps.camera_worker.set_head_tracking_enabled(enabled)
+                    status = "✅ 已启用" if enabled else "⏸️ 已暂停"
+                    panel.add_log(f"人脸追踪 {'启用' if enabled else '禁用'}")
+                    return status
+
+                def toggle_auto_reply(enabled):
+                    panel.state.auto_reply_enabled = enabled
+                    panel.add_log(f"自动回复 {'启用' if enabled else '禁用'}")
+                    return "✅ 已启用" if enabled else "⏸️ 已暂停"
+
+                asr_toggle.change(toggle_asr, inputs=[asr_toggle], outputs=[asr_status_text])
+                tts_toggle.change(toggle_tts, inputs=[tts_toggle], outputs=[tts_status_text])
+                face_tracking_toggle.change(toggle_face_tracking, inputs=[face_tracking_toggle], outputs=[face_tracking_status_text])
+                auto_reply_toggle.change(toggle_auto_reply, inputs=[auto_reply_toggle], outputs=[auto_reply_status_text])
+
+                gr.Markdown("---")
+
+                # 配置信息
                 from reachy_mini_openclaw.config import config
 
                 llm_provider = config.LLM_PROVIDER
@@ -1153,42 +1114,22 @@ def launch_web_control(
                 else:
                     model_info = f"{config.OPENAI_MODEL}"
 
-                # ASR provider info
                 asr_provider = config.ASR_PROVIDER
-                if asr_provider == "whisper":
-                    asr_info = f"Whisper ASR ({config.WHISPER_MODEL}, 本地)"
-                else:
-                    if config.VOLCENGINE_ASR_APP_ID and config.VOLCENGINE_ASR_ACCESS_KEY:
-                        asr_info = "火山引擎流式 ASR"
-                    else:
-                        asr_info = "Whisper ASR (火山引擎未配置)"
+                asr_info = f"火山引擎流式 ASR" if asr_provider == "volcengine" else f"Whisper ({config.WHISPER_MODEL})"
 
-                # TTS provider info
                 tts_provider = config.TTS_PROVIDER
-                if tts_provider == "volcengine":
-                    if config.VOLCENGINE_TTS_APP_ID and config.VOLCENGINE_TTS_ACCESS_TOKEN:
-                        tts_info = f"火山引擎 TTS (情感语音, {config.VOLCENGINE_TTS_VOICE_TYPE})"
-                    else:
-                        tts_info = "Edge TTS (火山引擎未配置)"
-                else:
-                    tts_info = "Edge TTS (免费)"
+                tts_info = f"火山引擎 TTS" if tts_provider == "volcengine" else "Edge TTS"
 
                 gr.Markdown(f"""
-                ### 当前配置
+                ### 📋 当前配置
 
                 | 设置 | 值 |
                 |------|-----|
-                | **LLM 提供商** | {llm_provider} |
-                | **模型** | {model_info} |
-                | **ASR 提供商** | {asr_provider} |
-                | **语音识别** | {asr_info} |
-                | **TTS 提供商** | {tts_provider} |
-                | **语音合成** | {tts_info} |
-                | **人脸追踪** | {'启用' if config.ENABLE_FACE_TRACKING else '禁用'} |
+                | **LLM** | {llm_provider} ({model_info}) |
+                | **ASR** | {asr_info} |
+                | **TTS** | {tts_info} |
 
-                ---
-
-                💡 要修改这些设置，请编辑项目根目录下的 `.env` 文件，然后重启程序。
+                💡 修改配置: 编辑 `.env` 文件后重启
                 """)
                 
                 gr.Markdown("""
