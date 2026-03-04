@@ -19,6 +19,7 @@ from datetime import datetime
 
 import numpy as np
 from numpy.typing import NDArray
+import torch
 from openai import AsyncOpenAI
 from fastrtc import AdditionalOutputs, AsyncStreamHandler, wait_for_item
 from scipy.signal import resample
@@ -77,31 +78,163 @@ ROBOT_SYSTEM_PROMPT = """你是 Clawson，一个友好、乐于助人的 AI 助�
 
 
 class SpeechDetector:
-    """Simple energy-based voice activity detection."""
-    
-    def __init__(self, threshold: float = 0.02, min_silence_ms: int = 800, min_speech_ms: int = 300):
+    """Silero VAD-based voice activity detection.
+
+    Uses a pre-trained deep learning model for accurate speech detection.
+    Much more accurate than simple energy-based VAD, especially for
+    distinguishing speech from background noise.
+    """
+
+    def __init__(
+        self,
+        threshold: float = 0.6,  # High threshold - noise is ~0.02, speech is ~0.8+
+        min_silence_ms: int = 400,  # 400ms silence to end
+        min_speech_ms: int = 250,  # 250ms speech to start
+        sample_rate: int = 16000,
+    ):
+        """Initialize Silero VAD.
+
+        Args:
+            threshold: Speech probability threshold (0-1). Higher = less sensitive.
+            min_silence_ms: Minimum silence duration to end speech.
+            min_speech_ms: Minimum speech duration to start speech.
+            sample_rate: Audio sample rate (must be 8000 or 16000).
+        """
         self.threshold = threshold
-        self.min_silence_samples = int(min_silence_ms * SAMPLE_RATE / 1000)
-        self.min_speech_samples = int(min_speech_ms * SAMPLE_RATE / 1000)
+        self.sample_rate = sample_rate
+        self.min_silence_samples = int(min_silence_ms * sample_rate / 1000)
+        self.min_speech_samples = int(min_speech_ms * sample_rate / 1000)
+
         self._speech_samples = 0
         self._silence_samples = 0
         self._is_speaking = False
-        
+
+        # Load Silero VAD model
+        self._model = None
+        self._model_loaded = False
+        self._load_error = None
+
+    def _load_model(self):
+        """Lazy load the Silero VAD model."""
+        if self._model_loaded:
+            return self._model is not None
+
+        try:
+            self._model, _ = torch.hub.load(
+                repo_or_dir='snakers4/silero-vad',
+                model='silero_vad',
+                force_reload=False,
+                onnx=False,
+                verbose=False,
+            )
+            self._model.eval()
+            self._model_loaded = True
+            logger.info("Silero VAD model loaded successfully")
+            return True
+        except Exception as e:
+            self._load_error = str(e)
+            self._model_loaded = True
+            logger.warning(f"Failed to load Silero VAD model: {e}, falling back to energy-based VAD")
+            return False
+
     def process(self, audio: NDArray) -> Tuple[bool, bool]:
         """Process audio chunk and detect speech state changes.
-        
+
+        Args:
+            audio: Audio samples as numpy array (int16 or float32)
+
         Returns:
             Tuple of (is_speaking, state_changed)
         """
-        # Calculate RMS energy
+        # Try Silero VAD first
+        if self._load_model():
+            return self._process_with_silero(audio)
+        else:
+            # Fallback to energy-based VAD
+            return self._process_with_energy(audio)
+
+    def _process_with_silero(self, audio: NDArray) -> Tuple[bool, bool]:
+        """Process audio using Silero VAD model.
+
+        Silero VAD requires fixed-size chunks: 512 samples @ 16kHz.
+        We split the input audio into chunks and process each one.
+        """
+        # Convert to float32
+        if audio.dtype == np.int16:
+            audio_float = audio.astype(np.float32) / 32768.0
+        else:
+            audio_float = audio.astype(np.float32)
+
+        # Silero requires 16kHz, resample if needed
+        if self.sample_rate != 16000 and len(audio_float) > 0:
+            num_samples = int(len(audio_float) * 16000 / self.sample_rate)
+            audio_float = resample(audio_float, num_samples).astype(np.float32)
+
+        # Silero VAD requires exactly 512 samples @ 16kHz per call
+        CHUNK_SIZE = 512
+
+        # Process in chunks and track speech probability
+        speech_probs = []
+        for i in range(0, len(audio_float) - CHUNK_SIZE + 1, CHUNK_SIZE):
+            chunk = audio_float[i:i + CHUNK_SIZE]
+            audio_tensor = torch.from_numpy(chunk)
+
+            with torch.no_grad():
+                speech_prob = self._model(audio_tensor, 16000).item()
+                speech_probs.append(speech_prob)
+
+        # If audio is too short, process what we have
+        if not speech_probs and len(audio_float) > 0:
+            # Pad to CHUNK_SIZE if needed
+            padded = np.zeros(CHUNK_SIZE, dtype=np.float32)
+            padded[:len(audio_float)] = audio_float
+            audio_tensor = torch.from_numpy(padded)
+            with torch.no_grad():
+                speech_prob = self._model(audio_tensor, 16000).item()
+                speech_probs.append(speech_prob)
+
+        # Use average probability across all chunks for more stable detection
+        avg_prob = sum(speech_probs) / len(speech_probs) if speech_probs else 0.0
+
+        # Also check if any chunk has high probability (for edge cases)
+        max_prob = max(speech_probs) if speech_probs else 0.0
+
+        # Simple detection: only use average probability
+        # This is more conservative and less prone to false positives
+        is_speech = avg_prob > self.threshold
+
+        # Log detection details for debugging
+        if is_speech and not self._is_speaking:
+            logger.info(f"VAD detecting speech: avg={avg_prob:.2f}, max={max_prob:.2f}")
+
+        if is_speech:
+            self._speech_samples += len(audio)
+            self._silence_samples = 0
+            if not self._is_speaking and self._speech_samples >= self.min_speech_samples:
+                self._is_speaking = True
+                logger.info(f"Speech started (avg={avg_prob:.2f}, max={max_prob:.2f})")
+                return True, True
+        else:
+            self._silence_samples += len(audio)
+            if self._is_speaking and self._silence_samples >= self.min_silence_samples:
+                self._is_speaking = False
+                self._speech_samples = 0
+                logger.info(f"Speech ended (avg={avg_prob:.2f})")
+                return False, True
+
+        return self._is_speaking, False
+
+    def _process_with_energy(self, audio: NDArray) -> Tuple[bool, bool]:
+        """Fallback: simple energy-based VAD."""
         if audio.dtype == np.int16:
             audio_float = audio.astype(np.float32) / 32768.0
         else:
             audio_float = audio
-            
+
         rms = np.sqrt(np.mean(audio_float ** 2))
-        
-        if rms > self.threshold:
+        energy_threshold = 0.035  # Fallback threshold
+
+        if rms > energy_threshold:
             self._speech_samples += len(audio)
             self._silence_samples = 0
             if not self._is_speaking and self._speech_samples >= self.min_speech_samples:
@@ -113,9 +246,9 @@ class SpeechDetector:
                 self._is_speaking = False
                 self._speech_samples = 0
                 return False, True
-                
+
         return self._is_speaking, False
-    
+
     def reset(self):
         """Reset detector state."""
         self._speech_samples = 0
@@ -354,11 +487,11 @@ class OpenAITTS:
 
 class VoiceHandler(AsyncStreamHandler):
     """Main voice handler with ASR -> LLM -> TTS pipeline.
-    
+
     This handler:
     - Receives audio from microphone
-    - Detects speech using energy-based VAD
-    - Transcribes speech using Whisper (ASR)
+    - Detects speech using Silero VAD (deep learning based)
+    - Transcribes speech using ASR (Volcengine or Whisper)
     - Generates response using Volcengine LLM (Kimi)
     - Synthesizes response to audio using TTS
     - Executes robot movement tools
@@ -395,7 +528,7 @@ class VoiceHandler(AsyncStreamHandler):
         self._buffer_lock = asyncio.Lock()
         
         # Speech detection
-        self._speech_detector = SpeechDetector()
+        self._speech_detector = SpeechDetector(sample_rate=SAMPLE_RATE)
         
         # LLM client
         self._llm: Optional[VolcengineLLM] = None
@@ -413,13 +546,13 @@ class VoiceHandler(AsyncStreamHandler):
         self._queued_audio: Optional[NDArray] = None
 
         # Control flags (can be modified by web UI)
-        self.asr_enabled = True
-        self.tts_enabled = True
+        self.asr_enabled = False  # Default disabled to prevent false triggers
+        self.tts_enabled = False  # Default disabled
         self.auto_reply_enabled = True
         self._command_queue: asyncio.Queue[str] = asyncio.Queue()
 
         # User preference for face tracking (persists across TTS playback)
-        self._user_face_tracking_preference = True  # User's preferred setting
+        self._user_face_tracking_preference = False  # Default disabled
 
         # Audio playing state for face tracking control
         self._is_playing_audio = False
@@ -561,6 +694,8 @@ class VoiceHandler(AsyncStreamHandler):
                 return
                 
             logger.info("Transcribing speech...")
+
+            # Silero VAD already filters out noise/silence, no need for additional energy check
             user_text = await self._asr.transcribe(audio_data)
             
             if not user_text or not user_text.strip():
@@ -882,10 +1017,33 @@ class VoiceHandler(AsyncStreamHandler):
             enabled: Whether face tracking should be enabled
         """
         self._user_face_tracking_preference = enabled
-        # Also apply it immediately to the camera worker
-        if self.deps.camera_worker and self.deps.camera_worker.head_tracker:
-            self.deps.camera_worker.set_head_tracking_enabled(enabled)
-        logger.info("Face tracking user preference set to %s", "enabled" if enabled else "disabled")
+
+        if not self.deps.camera_worker:
+            logger.warning("Cannot set face tracking: camera_worker not available")
+            return
+
+        # If enabling and no head_tracker exists, create one dynamically
+        if enabled and not self.deps.camera_worker.head_tracker:
+            logger.info("Creating head tracker dynamically...")
+            try:
+                from reachy_mini_openclaw.config import config
+                tracker_type = config.HEAD_TRACKER_TYPE or "yolo"
+
+                if tracker_type == "yolo":
+                    from reachy_mini_openclaw.vision.yolo_head_tracker import HeadTracker
+                    tracker = HeadTracker(device="cpu")
+                else:
+                    from reachy_mini_openclaw.vision.mediapipe_tracker import HeadTracker
+                    tracker = HeadTracker()
+
+                self.deps.camera_worker.head_tracker = tracker
+                logger.info(f"{tracker_type} head tracker created successfully")
+            except Exception as e:
+                logger.error(f"Failed to create head tracker: {e}")
+                return
+
+        self.deps.camera_worker.set_head_tracking_enabled(enabled)
+        logger.info("Face tracking %s", "enabled" if enabled else "disabled")
 
     async def switch_tts_provider(self, provider: str) -> Tuple[bool, str]:
         """Switch TTS provider between 'volcengine' and 'edge'.

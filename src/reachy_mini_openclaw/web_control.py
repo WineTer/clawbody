@@ -107,9 +107,9 @@ class PanelLogHandler(logging.Handler):
 class AppState:
     """Shared application state."""
     is_running: bool = False
-    asr_enabled: bool = True
-    tts_enabled: bool = True
-    face_tracking_enabled: bool = True
+    asr_enabled: bool = False  # Default disabled to prevent false triggers
+    tts_enabled: bool = False  # Default disabled
+    face_tracking_enabled: bool = False  # Default disabled
     auto_reply_enabled: bool = True
     current_personality: str = "default"
     conversation_history: List[Dict[str, str]] = field(default_factory=list)
@@ -1138,27 +1138,27 @@ def launch_web_control(
                 with gr.Row():
                     with gr.Column(scale=1):
                         asr_toggle = gr.Checkbox(
-                            value=True,
+                            value=False,
                             label="🎤 语音识别 (ASR)",
                             info="开启后机器人可以听懂你的话",
                         )
-                        asr_status_text = gr.Textbox(value="✅ 已启用", interactive=False, show_label=False)
+                        asr_status_text = gr.Textbox(value="⏸️ 已暂停", interactive=False, show_label=False)
 
                     with gr.Column(scale=1):
                         tts_toggle = gr.Checkbox(
-                            value=True,
+                            value=False,
                             label="🔊 语音合成 (TTS)",
                             info="开启后机器人会说话",
                         )
-                        tts_status_text = gr.Textbox(value="✅ 已启用", interactive=False, show_label=False)
+                        tts_status_text = gr.Textbox(value="⏸️ 已暂停", interactive=False, show_label=False)
 
                     with gr.Column(scale=1):
                         face_tracking_toggle = gr.Checkbox(
-                            value=True,
+                            value=False,
                             label="👀 人脸追踪",
                             info="开启后机器人会自动看向人脸",
                         )
-                        face_tracking_status_text = gr.Textbox(value="✅ 已启用", interactive=False, show_label=False)
+                        face_tracking_status_text = gr.Textbox(value="⏸️ 已暂停", interactive=False, show_label=False)
 
                     with gr.Column(scale=1):
                         auto_reply_toggle = gr.Checkbox(
@@ -1170,37 +1170,57 @@ def launch_web_control(
 
                 # Toggle functions
                 def toggle_asr(enabled):
-                    panel.state.asr_enabled = enabled
-                    if panel.state.voice_handler:
-                        panel.state.voice_handler.set_asr_enabled(enabled)
-                    status = "✅ 已启用" if enabled else "⏸️ 已暂停"
-                    panel.add_log(f"ASR {'启用' if enabled else '禁用'}")
-                    return status
+                    logger.info(f"toggle_asr called with: {enabled}")
+                    try:
+                        panel.state.asr_enabled = enabled
+                        if panel.state.voice_handler:
+                            panel.state.voice_handler.set_asr_enabled(enabled)
+                        status = "✅ 已启用" if enabled else "⏸️ 已暂停"
+                        panel.add_log(f"ASR {'启用' if enabled else '禁用'}")
+                        return status
+                    except Exception as e:
+                        logger.error(f"toggle_asr error: {e}")
+                        return f"❌ 错误: {e}"
 
                 def toggle_tts(enabled):
-                    panel.state.tts_enabled = enabled
-                    if panel.state.voice_handler:
-                        panel.state.voice_handler.set_tts_enabled(enabled)
-                    status = "✅ 已启用" if enabled else "⏸️ 已暂停"
-                    panel.add_log(f"TTS {'启用' if enabled else '禁用'}")
-                    return status
+                    try:
+                        panel.state.tts_enabled = enabled
+                        if panel.state.voice_handler:
+                            panel.state.voice_handler.set_tts_enabled(enabled)
+                        status = "✅ 已启用" if enabled else "⏸️ 已暂停"
+                        panel.add_log(f"TTS {'启用' if enabled else '禁用'}")
+                        return status
+                    except Exception as e:
+                        logger.error(f"toggle_tts error: {e}")
+                        return f"❌ 错误: {e}"
 
                 def toggle_face_tracking(enabled):
-                    panel.state.face_tracking_enabled = enabled
-                    if panel.state.voice_handler:
-                        panel.state.voice_handler.set_face_tracking_enabled(enabled)
-                    elif panel.state.voice_handler and panel.state.voice_handler.deps.camera_worker:
-                        panel.state.voice_handler.deps.camera_worker.set_head_tracking_enabled(enabled)
-                    status = "✅ 已启用" if enabled else "⏸️ 已暂停"
-                    panel.add_log(f"人脸追踪 {'启用' if enabled else '禁用'}")
-                    return status
+                    try:
+                        logger.info(f"toggle_face_tracking called with: {enabled}")
+                        panel.state.face_tracking_enabled = enabled
+
+                        # Try voice handler first
+                        if panel.state.voice_handler:
+                            logger.info("Setting face tracking via voice_handler")
+                            panel.state.voice_handler.set_face_tracking_enabled(enabled)
+                        # Fallback: try camera_worker directly
+                        elif hasattr(panel.state, 'camera_worker') and panel.state.camera_worker:
+                            logger.info("Setting face tracking via camera_worker")
+                            panel.state.camera_worker.set_head_tracking_enabled(enabled)
+
+                        status = "✅ 已启用" if enabled else "⏸️ 已暂停"
+                        panel.add_log(f"人脸追踪 {'启用' if enabled else '禁用'}")
+                        return status
+                    except Exception as e:
+                        logger.error(f"toggle_face_tracking error: {e}")
+                        return f"❌ 错误: {e}"
 
                 def toggle_auto_reply(enabled):
                     panel.state.auto_reply_enabled = enabled
                     panel.add_log(f"自动回复 {'启用' if enabled else '禁用'}")
                     return "✅ 已启用" if enabled else "⏸️ 已暂停"
 
-                asr_toggle.change(toggle_asr, inputs=[asr_toggle], outputs=[asr_status_text])
+                asr_toggle.change(fn=toggle_asr, inputs=[asr_toggle], outputs=[asr_status_text])
                 tts_toggle.change(toggle_tts, inputs=[tts_toggle], outputs=[tts_status_text])
                 face_tracking_toggle.change(toggle_face_tracking, inputs=[face_tracking_toggle], outputs=[face_tracking_status_text])
                 auto_reply_toggle.change(toggle_auto_reply, inputs=[auto_reply_toggle], outputs=[auto_reply_status_text])
@@ -1335,6 +1355,7 @@ def launch_web_control(
                     """Restart the ClawBody system."""
                     import os
 
+                    logger.info("restart_system called")
                     try:
                         panel.add_log("⚠️ 正在重启系统...")
                         panel.add_log("1. 停止当前进程...")
@@ -1343,10 +1364,15 @@ def launch_web_control(
                         project_root = Path(__file__).parent.parent.parent
                         restart_script = project_root / "restart_simple.bat"
 
+                        logger.info(f"Looking for restart script: {restart_script}")
+
                         if not restart_script.exists():
-                            return f"❌ 找不到重启脚本: {restart_script}"
+                            error_msg = f"❌ 找不到重启脚本: {restart_script}"
+                            logger.error(error_msg)
+                            return error_msg
 
                         panel.add_log(f"2. 执行重启脚本: {restart_script}")
+                        logger.info(f"Executing restart script: {restart_script}")
 
                         # Start the restart script in a new window
                         subprocess.Popen(
@@ -1363,10 +1389,12 @@ def launch_web_control(
                         time.sleep(2)
 
                         # Exit the current process
+                        logger.info("Exiting current process...")
                         os._exit(0)
 
                     except Exception as e:
                         error_msg = f"❌ 重启失败: {e}"
+                        logger.error(f"restart_system error: {e}", exc_info=True)
                         panel.add_log(error_msg)
                         return error_msg
 

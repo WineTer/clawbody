@@ -47,6 +47,7 @@ from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.spatial.transform import Rotation as R
 from reachy_mini import ReachyMini
 from reachy_mini.motion.move import Move
 from reachy_mini.utils import create_head_pose
@@ -112,16 +113,17 @@ class BreathingMove(Move):
         self.interpolation_start_body_yaw = interpolation_start_body_yaw
         self.interpolation_duration = interpolation_duration
 
-        # Target neutral pose - keep current head position, only add Z breathing
-        self.neutral_head_pose = interpolation_start_pose.copy()
+        # Target neutral pose - always use standard neutral (roll=0, pitch=0, yaw=0)
+        # This prevents accumulated drift from being baked into the neutral pose
+        self.neutral_head_pose = create_head_pose(0, 0, 0, 0, 0, 0, degrees=True)
         self.neutral_antennas = np.array([0.0, 0.0])
-        self.neutral_body_yaw = interpolation_start_body_yaw  # Keep body at current position
+        self.neutral_body_yaw = 0.0  # Reset body yaw to neutral
 
-        # Breathing parameters
-        self.breathing_z_amplitude = 0.005  # 5mm gentle movement
-        self.breathing_frequency = 0.1  # Hz
-        self.antenna_sway_amplitude = np.deg2rad(15)  # degrees
-        self.antenna_frequency = 0.5  # Hz
+        # Breathing parameters - subtle, natural breathing motion
+        self.breathing_yaw_amplitude = np.deg2rad(10)  # 10 degrees left-right sway (visible but subtle)
+        self.breathing_frequency = 0.15  # Hz (~6.7s per breath cycle)
+        self.antenna_sway_amplitude = np.deg2rad(5)  # 5 degrees gentle sway
+        self.antenna_frequency = 0.3  # Hz (~3.3s cycle)
         
     @property
     def duration(self) -> float:
@@ -143,22 +145,23 @@ class BreathingMove(Move):
             # Interpolate body_yaw smoothly
             body_yaw = (1 - alpha) * self.interpolation_start_body_yaw + alpha * self.neutral_body_yaw
         else:
-            # Breathing pattern - keep current head position, only add gentle Z movement
+            # Breathing pattern - smooth sinusoidal motion
             breathing_t = t - self.interpolation_duration
 
-            z_offset = self.breathing_z_amplitude * np.sin(
-                2 * np.pi * self.breathing_frequency * breathing_t
-            )
-            # Use neutral_head_pose as base (which is current position), only modify Z
-            # Extract position from neutral_head_pose and add Z offset
-            head_pose = self.neutral_head_pose.copy()
-            head_pose[2, 3] += z_offset  # Add breathing offset to Z translation
+            # Smooth breathing using sine wave - left-right sway (yaw)
+            breath_phase = 2 * np.pi * self.breathing_frequency * breathing_t
+            yaw_offset = self.breathing_yaw_amplitude * np.sin(breath_phase)
 
-            antenna_sway = self.antenna_sway_amplitude * np.sin(
-                2 * np.pi * self.antenna_frequency * breathing_t
-            )
-            # Both antennas sway together (like official minimal_demo)
-            # This prevents cross-collision when they move in opposite directions
+            # Create head pose with yaw rotation, keeping original position
+            # Following official sequence.py example for rotation
+            head_pose = self.neutral_head_pose.copy()
+            euler_rot = np.array([0, 0, yaw_offset])  # yaw rotation around Z axis
+            rot_mat = R.from_euler("xyz", euler_rot, degrees=False).as_matrix()
+            head_pose[:3, :3] = rot_mat
+
+            # Smooth antenna sway
+            antenna_phase = 2 * np.pi * self.antenna_frequency * breathing_t
+            antenna_sway = self.antenna_sway_amplitude * np.sin(antenna_phase)
             antennas = np.array([antenna_sway, antenna_sway], dtype=np.float64)
 
             # Keep body_yaw at neutral position
@@ -469,7 +472,7 @@ class MovementManager:
         self.move_queue: deque[Move] = deque()
 
         # Configuration
-        self.idle_inactivity_delay = 0.3  # seconds
+        self.idle_inactivity_delay = 1.5  # seconds - wait longer before starting breathing
         self.target_frequency = CONTROL_LOOP_FREQUENCY_HZ
         self.target_period = 1.0 / self.target_frequency
 
@@ -702,7 +705,7 @@ class MovementManager:
             else:
                 # Unfreeze: restart blending from frozen pose
                 self._antenna_unfreeze_blend = 0.0
-            self.state.update_activity()
+            # Note: Don't call update_activity() here to avoid VAD affecting breathing animation
         elif command == "set_processing":
             desired = bool(payload)
             if desired and not self._processing:
@@ -738,42 +741,51 @@ class MovementManager:
             self.state.move_start_time = current_time
             self._breathing_active = isinstance(self.state.current_move, BreathingMove)
             logger.debug("Starting move with duration: %s", self.state.current_move.duration)
-            
+
     def _manage_breathing(self, current_time: float) -> None:
         """Start breathing when idle."""
+        # Log breathing state periodically for debugging (every ~30 seconds)
+        if not hasattr(self, '_breathing_log_counter'):
+            self._breathing_log_counter = 0
+        self._breathing_log_counter += 1
+        if self._breathing_log_counter % 3000 == 0:  # ~30 seconds at 100Hz
+            idle_for = current_time - self.state.last_activity_time
+            logger.info(
+                "Breathing state: active=%s, listening=%s, processing=%s, "
+                "has_move=%s, queue_size=%s, idle_for=%.1fs",
+                self._breathing_active,
+                self._is_listening,
+                self._processing,
+                self.state.current_move is not None,
+                len(self.move_queue),
+                idle_for
+            )
+
         if (
             self.state.current_move is None
             and not self.move_queue
-            and not self._is_listening
             and not self._breathing_active
             and not self._processing
         ):
             idle_for = current_time - self.state.last_activity_time
             if idle_for >= self.idle_inactivity_delay:
                 try:
-                    # Use last_primary_pose to avoid including face tracking offsets
-                    # get_current_head_pose() returns combined pose (primary + secondary)
-                    # which would cause double application of face tracking offsets
-                    if self.state.last_primary_pose is not None:
-                        current_head = self.state.last_primary_pose[0]
-                        current_ant = self.state.last_primary_pose[1]
-                        current_body_yaw = self.state.last_primary_pose[2]
-                    else:
-                        # Fallback if no last pose (shouldn't happen normally)
-                        current_joints, current_ant = self.current_robot.get_current_joint_positions()
-                        current_body_yaw = current_joints[0]
-                        current_head = self.current_robot.get_current_head_pose()
+                    # Get current pose directly from robot to avoid accumulated breathing offset
+                    # Using last_primary_pose would accumulate yaw offset over multiple breathing sessions
+                    current_head = self.current_robot.get_current_head_pose()
+                    current_joints, current_ant = self.current_robot.get_current_joint_positions()
+                    current_body_yaw = current_joints[0]
 
                     breathing = BreathingMove(
                         interpolation_start_pose=current_head,
                         interpolation_start_antennas=current_ant,
                         interpolation_start_body_yaw=current_body_yaw,
-                        interpolation_duration=1.0,
+                        interpolation_duration=1.0,  # Smooth transition to neutral breathing
                     )
                     self.move_queue.append(breathing)
                     self._breathing_active = True
                     self.state.update_activity()
-                    logger.debug("Started breathing after %.1fs idle", idle_for)
+                    logger.info("Started breathing after %.1fs idle", idle_for)
                 except Exception as e:
                     logger.error("Failed to start breathing: %s", e)
                     
