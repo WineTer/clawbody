@@ -711,11 +711,7 @@ class MovementManager:
             if desired and not self._processing:
                 self._processing = True
                 self._processing_start_time = self._now()
-                # Interrupt breathing so thinking animation is clean
-                if self._breathing_active and isinstance(self.state.current_move, BreathingMove):
-                    self.state.current_move = None
-                    self.state.move_start_time = None
-                    self._breathing_active = False
+                # Don't interrupt breathing - thinking animation overlays on top
                 self.state.update_activity()
                 logger.debug("Processing started - thinking animation active")
             elif not desired and self._processing:
