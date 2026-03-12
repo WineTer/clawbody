@@ -160,7 +160,7 @@ class VolcengineASR:
         # Build JSON config
         payload = {
             "user": {
-                "uid": "clawbody_user"
+                "uid": "reachy_pine_user"
             },
             "audio": {
                 "format": "pcm",
@@ -609,7 +609,7 @@ class VolcengineStreamingSession:
     async def _send_full_request(self) -> None:
         """发送初始配置请求"""
         payload = {
-            "user": {"uid": "clawbody_streaming"},
+            "user": {"uid": "reachy_pine_streaming"},
             "audio": {
                 "format": "pcm",
                 "codec": "raw",

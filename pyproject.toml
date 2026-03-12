@@ -117,7 +117,7 @@ dev = [
 reachy-pine = "reachy_mini_openclaw.main:main"
 
 [project.entry-points."reachy_mini_apps"]
-reachy-pine = "reachy_mini_openclaw.main:ClawBodyApp"
+reachy-pine = "reachy_mini_openclaw.main:ReachyPineApp"
 
 [project.urls]
 Homepage = "https://github.com/WineTer/reachy-pine"

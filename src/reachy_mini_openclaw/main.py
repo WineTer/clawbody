@@ -131,7 +131,7 @@ Examples:
     return parser.parse_args()
 
 
-class ClawBodyCore:
+class ReachyPineCore:
     """Reachy Pine core application controller.
     
     This class orchestrates all components:
@@ -545,7 +545,7 @@ class ClawBodyCore:
         logger.info("Stopped")
 
 
-class ClawBodyApp:
+class ReachyPineApp:
     """Reachy Pine - Reachy Mini Apps entry point.
 
     This class allows Reachy Pine to be installed and run from
@@ -567,7 +567,7 @@ class ClawBodyApp:
         
         gateway_url = os.getenv("OPENCLAW_GATEWAY_URL", "ws://localhost:18789")
         
-        app = ClawBodyCore(
+        app = ReachyPineCore(
             gateway_url=gateway_url,
             robot=reachy_mini,
             external_stop_event=stop_event,
@@ -610,7 +610,7 @@ def main() -> None:
     )
 
     # Initialize robot and components
-    app = ClawBodyCore(
+    app = ReachyPineCore(
         gateway_url=args.gateway_url,
         robot_name=args.robot_name,
         enable_camera=not args.no_camera,
