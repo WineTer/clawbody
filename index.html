@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ClawBody - Reachy Mini App</title>
+    <title>Reachy Pine - Reachy Mini App</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
@@ -14,8 +14,8 @@
 <section class="hero">
     <div class="topline">
         <div class="brand">
-            <span class="logo">🦞</span>
-            <span class="brand-name">ClawBody</span>
+            <span class="logo">🌲</span>
+            <span class="brand-name">Reachy Pine</span>
         </div>
         <div class="pill">Voice conversation · OpenClaw AI · Expressive motion</div>
     </div>
@@ -55,8 +55,8 @@
     <div class="story-card highlight">
         <h2>🖥️ No Robot? No Problem!</h2>
         <p class="story-text" style="font-size: 1.1rem;">
-            <strong>You don't need a physical Reachy Mini robot to use ClawBody!</strong><br><br>
-            ClawBody works with the Reachy Mini Simulator, a MuJoCo-based physics simulation 
+            <strong>You don't need a physical Reachy Mini robot to use Reachy Pine!</strong><br><br>
+            Reachy Pine works with the Reachy Mini Simulator, a MuJoCo-based physics simulation 
             that runs on your computer. Watch Clawson move and express emotions on screen 
             while you talk to your OpenClaw agent.
         </p>
@@ -68,8 +68,8 @@ pip install "reachy-mini[mujoco]"
 # Start the simulator (opens 3D window)
 reachy-mini-daemon --sim
 
-# In another terminal, run ClawBody
-clawbody --gradio
+# In another terminal, run Reachy Pine
+reachy-pine --gradio
 </pre>
         </div>
         <p class="caption">🍎 Mac Users: Use <code>mjpython -m reachy_mini.daemon.app.main --sim</code> instead</p>
@@ -83,7 +83,7 @@ clawbody --gradio
     <div class="section-header">
         <h2>What's inside</h2>
         <p class="intro">
-            ClawBody combines real-time voice conversation, OpenClaw intelligence, and expressive robot motion.
+            Reachy Pine combines real-time voice conversation, OpenClaw intelligence, and expressive robot motion.
         </p>
     </div>
     <div class="feature-grid">
@@ -146,7 +146,7 @@ clawbody --gradio
                 <strong>Option A:</strong> 🤖 Physical Reachy Mini robot<br>
                 <strong>Option B:</strong> 🖥️ MuJoCo Simulator (free, no hardware!)
             </p>
-            <a href="https://huggingface.co/spaces/tomrikert/clawbody/blob/main/README.md" class="btn ghost wide" style="margin-top: 1rem;">
+            <a href="https://github.com/WineTer/reachy-pine/blob/main/README.md" class="btn ghost wide" style="margin-top: 1rem;">
                 View installation guide
             </a>
         </div>
@@ -156,20 +156,20 @@ clawbody --gradio
 <section class="section">
     <div class="section-header">
         <h2>Quick start</h2>
-        <p class="intro">Get ClawBody running with the simulator</p>
+        <p class="intro">Get Reachy Pine running with the simulator</p>
     </div>
     <div class="story-card">
         <div class="architecture-preview">
 <pre>
-# Clone ClawBody
-git clone https://github.com/tomrikert/clawbody
-cd clawbody
+# Clone Reachy Pine
+git clone https://github.com/WineTer/reachy-pine
+cd reachy-pine
 
 # Create virtual environment
 python -m venv .venv
 source .venv/bin/activate
 
-# Install ClawBody + simulator
+# Install Reachy Pine + simulator
 pip install -e .
 pip install "reachy-mini[mujoco]"
 
@@ -180,8 +180,8 @@ nano .env
 # Terminal 1: Start simulator
 reachy-mini-daemon --sim
 
-# Terminal 2: Run ClawBody
-clawbody --gradio
+# Terminal 2: Run Reachy Pine
+reachy-pine --gradio
 </pre>
         </div>
     </div>
@@ -189,7 +189,7 @@ clawbody --gradio
 
 <footer class="footer">
     <p>
-        ClawBody — giving OpenClaw a physical presence with Reachy Mini.<br>
+        Reachy Pine — giving OpenClaw a physical presence with Reachy Mini.<br>
         <strong>Works with physical robot OR simulator!</strong><br><br>
         Learn more about <a href="https://github.com/openclaw/openclaw">OpenClaw</a>, 
         <a href="https://github.com/pollen-robotics/reachy_mini">Reachy Mini</a>, and

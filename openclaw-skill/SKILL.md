@@ -1,15 +1,15 @@
 ---
-name: clawbody
-description: Give your OpenClaw AI agent a physical robot body with Reachy Mini. Works with physical robot OR simulator! Voice conversation via OpenAI Realtime API, vision, and expressive movements.
+name: openclaw-skill
+description: Give your AI assistant a physical robot body with Reachy Mini. Works with physical robot OR simulator! Voice conversation via OpenAI Realtime API, vision, and expressive movements.
 ---
 
-# ClawBody - Robot Body for OpenClaw
+# Reachy Pine - Robot Body for OpenClaw
 
-Give your OpenClaw agent (Clawson) a physical robot body with Reachy Mini.
+Give your AI assistant a physical robot body with Reachy Mini.
 
 ## Overview
 
-ClawBody embodies your OpenClaw AI assistant in a Reachy Mini robot, enabling it to:
+Reachy Pine embodies your AI assistant in a Reachy Mini robot, enabling it to:
 
 - **Hear**: Listen to voice commands via the robot's microphone
 - **See**: View the world through the robot's camera
@@ -51,14 +51,14 @@ You speak → Reachy Mini 🎤
 
 ```bash
 # Clone from GitHub
-git clone https://github.com/tomrikert/clawbody
-cd clawbody
+git clone https://github.com/WineTer/reachy-pine
+cd reachy-pine
 pip install -e .
 ```
 
 Or from HuggingFace:
 ```bash
-git clone https://huggingface.co/spaces/tomrikert/clawbody
+git clone https://huggingface.co/spaces/tomrikert/reachy-pine
 ```
 
 ## Configuration
@@ -79,21 +79,21 @@ OPENCLAW_TOKEN=your-gateway-token
 # Terminal 1: Start simulator
 reachy-mini-daemon --sim
 
-# Terminal 2: Run ClawBody
-clawbody --gradio
+# Terminal 2: Run Reachy Pine
+reachy-pine --gradio
 ```
 
 ### With Physical Robot
 
 ```bash
-# Run ClawBody
-clawbody
+# Run Reachy Pine
+reachy-pine
 
 # With debug logging
-clawbody --debug
+reachy-pine --debug
 
 # With Gradio web UI
-clawbody --gradio
+reachy-pine --gradio
 ```
 
 ## Features
@@ -115,8 +115,8 @@ Ask Clawson to describe what it sees through the robot's camera.
 
 ## Links
 
-- [GitHub Repository](https://github.com/tomrikert/clawbody)
-- [HuggingFace Space](https://huggingface.co/spaces/tomrikert/clawbody)
+- [GitHub Repository](https://github.com/WineTer/reachy-pine)
+- [HuggingFace Space](https://huggingface.co/spaces/tomrikert/reachy-pine)
 - [Reachy Mini SDK](https://github.com/pollen-robotics/reachy_mini)
 - [OpenClaw Documentation](https://docs.openclaw.ai)
 

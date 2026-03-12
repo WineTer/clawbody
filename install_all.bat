@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 echo ========================================
-echo ClawBody 一键安装脚本
+echo Reachy Pine 一键安装脚本
 echo ========================================
 echo.
 
@@ -74,7 +74,7 @@ echo ========================================
 echo 安装完成！
 echo ========================================
 echo.
-echo 现在可以启动 ClawBody：
+echo 现在可以启动 Reachy Pine：
 echo.
 echo - 双击 start_no_vision.bat (快速启动，无视觉)
 echo - 双击 start_vision.bat (完整启动，带视觉)

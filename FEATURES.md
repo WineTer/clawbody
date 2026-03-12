@@ -1,4 +1,4 @@
-# ClawBody 功能文档
+# Reachy Pine 功能文档
 
 > 让你的 AI 助手拥有 Reachy Mini 机器人体
 
@@ -17,7 +17,7 @@
 
 ### 🎯 项目概述
 
-ClawBody 是一个将 AI 语音助手与 Reachy Mini 机器人结合的项目，支持：
+Reachy Pine 是一个将 AI 语音助手与 Reachy Mini 机器人结合的项目，支持：
 
 - **实时语音对话** - 通过语音与机器人自然交流
 - **智能对话** - 基于 OpenAI Realtime API 和 OpenClaw
@@ -437,7 +437,7 @@ MCP_WEB_SEARCH_TOKEN=your-api-token-here
 
 ## 技术支持
 
-- **GitHub**: https://github.com/tomrikert/clawbody
+- **GitHub**: https://github.com/WineTer/reachy-pine
 - **Reachy Mini SDK**: https://github.com/pollen-robotics/reachy_mini
 - **火山引擎**: https://www.volcengine.com/
 

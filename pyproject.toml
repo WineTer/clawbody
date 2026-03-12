@@ -3,9 +3,9 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "clawbody"
+name = "reachy-pine"
 version = "0.1.0"
-description = "ClawBody - Give your OpenClaw AI agent a physical robot body with Reachy Mini. Voice conversation powered by OpenAI Realtime API with expressive movements."
+description = "Reachy Pine - Give your AI assistant a physical robot body with Reachy Mini. Voice conversation with expressive movements."
 readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.11"
@@ -13,13 +13,10 @@ authors = [
     {name = "Tom", email = "tom@example.com"}
 ]
 keywords = [
-    "clawbody",
+    "reachy-pine",
     "reachy-mini",
-    "openclaw",
-    "clawson",
     "robotics",
     "ai-assistant",
-    "openai-realtime",
     "voice-conversation",
     "expressive-robot",
     "embodied-ai"
@@ -117,16 +114,16 @@ dev = [
 ]
 
 [project.scripts]
-clawbody = "reachy_mini_openclaw.main:main"
+reachy-pine = "reachy_mini_openclaw.main:main"
 
 [project.entry-points."reachy_mini_apps"]
-clawbody = "reachy_mini_openclaw.main:ClawBodyApp"
+reachy-pine = "reachy_mini_openclaw.main:ClawBodyApp"
 
 [project.urls]
-Homepage = "https://github.com/yourusername/clawbody"
-Documentation = "https://github.com/yourusername/clawbody#readme"
-Repository = "https://github.com/yourusername/clawbody"
-Issues = "https://github.com/yourusername/clawbody/issues"
+Homepage = "https://github.com/WineTer/reachy-pine"
+Documentation = "https://github.com/WineTer/reachy-pine#readme"
+Repository = "https://github.com/WineTer/reachy-pine"
+Issues = "https://github.com/WineTer/reachy-pine/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]

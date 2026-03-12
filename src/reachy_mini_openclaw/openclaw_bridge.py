@@ -1,10 +1,10 @@
-"""ClawBody - Bridge to OpenClaw Gateway for AI responses.
+"""Reachy Pine - Bridge to OpenClaw Gateway for AI responses.
 
-This module provides ClawBody's integration with the OpenClaw gateway
+This module provides Reachy Pine's integration with the OpenClaw gateway
 using the WebSocket protocol (the gateway's native transport).
 
-ClawBody uses OpenAI Realtime API for voice I/O (speech recognition + TTS)
-but routes all responses through OpenClaw (Clawson) for intelligence.
+Reachy Pine uses OpenAI Realtime API for voice I/O (speech recognition + TTS)
+but routes all responses through OpenClaw for intelligence.
 """
 
 import json

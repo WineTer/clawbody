@@ -1,4 +1,4 @@
-"""MCP (Model Context Protocol) client for ClawBody.
+"""MCP (Model Context Protocol) client for Reachy Pine.
 
 This module implements a complete MCP client following the MCP specification.
 Supports HTTP transport with proper initialization, tool discovery, and tool calling.
@@ -34,7 +34,7 @@ class MCPHTTPClient:
         self,
         server_url: str,
         headers: Optional[Dict[str, str]] = None,
-        client_name: str = "clawbody-robot",
+        client_name: str = "reachy-pine-robot",
         client_version: str = "1.0.0",
         transport_type: str = "streamable-http"
     ):
@@ -475,7 +475,7 @@ async def get_web_search_client() -> MCPHTTPClient:
         client = MCPHTTPClient(
             server_url=server_url,
             headers=headers,
-            client_name="clawbody-web-search",
+            client_name="reachy-pine-web-search",
             client_version="1.0.0",
             transport_type="streamable-http"
         )

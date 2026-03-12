@@ -1,4 +1,4 @@
-"""Web search tool for ClawBody robot assistant.
+"""Web search tool for Reachy Pine robot assistant.
 
 This tool enables the robot to search the internet for current information.
 """

@@ -1,10 +1,10 @@
 #!/bin/bash
-# ClawBody 单实例启动脚本
-# 确保只有一个 clawbody 进程在运行
+# Reachy Pine 单实例启动脚本
+# 确保只有一个 reachy-pine 进程在运行
 
-cd /c/Users/Administrator/clawbody
+cd /c/Users/Administrator/reachy-pine
 
-echo "=== ClawBody 启动脚本 ==="
+echo "=== Reachy Pine 启动脚本 ==="
 echo "检查现有进程..."
 
 # 检查是否有现有进程
@@ -26,7 +26,7 @@ if [ "$REMAINING" -gt 0 ]; then
     exit 1
 fi
 
-echo "启动 ClawBody..."
+echo "启动 Reachy Pine..."
 echo "访问: http://localhost:7861"
 echo ""
 

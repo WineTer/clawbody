@@ -1,6 +1,6 @@
-"""ClawBody - OpenAI Realtime API handler with OpenClaw identity.
+"""Reachy Pine - OpenAI Realtime API handler with OpenClaw identity.
 
-This module implements ClawBody's voice conversation system using OpenAI Realtime API
+This module implements Reachy Pine's voice conversation system using OpenAI Realtime API
 with the robot embodying the actual OpenClaw agent's personality and context.
 
 Architecture:

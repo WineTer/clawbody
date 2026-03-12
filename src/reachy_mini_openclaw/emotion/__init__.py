@@ -1,4 +1,4 @@
-"""Emotion system for ClawBody.
+"""Emotion system for Reachy Pine.
 
 This module provides emotion recognition and expression capabilities.
 """

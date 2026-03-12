@@ -1,4 +1,4 @@
-"""Web Control Panel for Reachy Mini ClawBody.
+"""Web Control Panel for Reachy Pine.
 
 A comprehensive web UI for:
 - Robot personality control
@@ -210,7 +210,7 @@ PERSONALITIES = {
 
 
 class WebControlPanel:
-    """Web-based control panel for ClawBody."""
+    """Web-based control panel for Reachy Pine."""
     
     def __init__(
         self,
@@ -416,7 +416,7 @@ def launch_web_control(
     )
 
     with gr.Blocks(
-        title="🤖 ClawBody 控制面板",
+        title="🌲 Reachy Pine 控制面板",
         theme=theme,
         css=custom_css,
     ) as demo:
@@ -424,7 +424,7 @@ def launch_web_control(
         # Compact Header
         with gr.Row():
             gr.Markdown("""
-            # 🤖 ClawBody
+            # 🌲 Reachy Pine
             """)
             with gr.Column(scale=3):
                 pass  # Spacer
@@ -1316,8 +1316,8 @@ def launch_web_control(
                 gr.Markdown("### ⚠️ 系统重启")
                 gr.Markdown("""
                 **重启功能说明：**
-                - 会停止当前运行的 ClawBody 进程
-                - 自动启动新的 ClawBody 实例
+                - 会停止当前运行的 Reachy Pine 进程
+                - 自动启动新的 Reachy Pine 实例
                 - Web 控制面板将在几秒后重新可用
                 """)
                 restart_btn = gr.Button("🔄 重启系统", variant="stop", size="lg")
@@ -1352,7 +1352,7 @@ def launch_web_control(
                     return "❌ 机器人未连接"
 
                 def restart_system():
-                    """Restart the ClawBody system."""
+                    """Restart the Reachy Pine system."""
                     import os
 
                     logger.info("restart_system called")
@@ -1471,26 +1471,26 @@ def launch_web_control(
             # === About Tab ===
             with gr.TabItem("❓ 关于"):
                 gr.Markdown("""
-                ## 🤖 ClawBody
-                
+                ## 🌲 Reachy Pine
+
                 **版本**: 1.0.0
-                
+
                 让你的 AI 助手拥有机器人体!
-                
+
                 ### 功能特点
-                
+
                 - 🎤 **实时语音对话** - 火山引擎 ASR + Edge TTS
-                - 🧠 **智能对话** - 火山引擎 doubao-seed 模型
+                - 🧠 **智能对话** - 火山引擎 Kimi 模型
                 - 🦾 **机器人控制** - 头部、身体、天线动作
                 - 🎭 **多人格** - 可切换不同性格
                 - 👀 **视觉** - 摄像头画面识别
-                
+
                 ### 链接
-                
-                - [GitHub](https://github.com/tomrikert/clawbody)
+
+                - [GitHub](https://github.com/WineTer/reachy-pine)
                 - [Reachy Mini SDK](https://github.com/pollen-robotics/reachy_mini)
                 - [火山引擎](https://www.volcengine.com/)
-                
+
                 ---
 
                 Made with ❤️ for robotics enthusiasts

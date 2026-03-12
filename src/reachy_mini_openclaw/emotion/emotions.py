@@ -1,4 +1,4 @@
-"""Emotion definitions and parameters for ClawBody.
+"""Emotion definitions and parameters for Reachy Pine.
 
 This module defines emotions and their corresponding voice parameters.
 """

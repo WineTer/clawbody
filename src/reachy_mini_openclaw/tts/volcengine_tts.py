@@ -1,4 +1,4 @@
-"""Volcengine (火山引擎) TTS client for ClawBody.
+"""Volcengine (火山引擎) TTS client for Reachy Pine.
 
 流式语音合成，支持参数调整（语速、音量）。
 """

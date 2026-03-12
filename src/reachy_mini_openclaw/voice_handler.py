@@ -1,4 +1,4 @@
-"""ClawBody - Voice Handler with separated ASR -> LLM -> TTS architecture.
+"""Reachy Pine - Voice Handler with separated ASR -> LLM -> TTS architecture.
 
 This module implements voice conversation using:
 - ASR: Speech recognition (Whisper API or local)
@@ -26,7 +26,7 @@ from scipy.signal import resample
 
 from reachy_mini_openclaw.config import config
 from reachy_mini_openclaw.tools.core_tools import ToolDependencies, get_tool_specs, dispatch_tool_call
-from reachy_mini_openclaw.volcengine_asr import VolcengineASRSession
+from reachy_mini_openclaw.volcengine_asr import VolcengineASRSession, VolcengineStreamingSession
 from reachy_mini_openclaw.whisper_asr import WhisperASRSession
 from reachy_mini_openclaw.tts.adapter import VolcengineTTSAdapter
 from reachy_mini_openclaw.emotion.emotions import Emotion
@@ -536,10 +536,14 @@ class VoiceHandler(AsyncStreamHandler):
         # ASR client (支持 Volcengine、Whisper、OpenAI)
         self._asr: Optional[VolcengineASRSession | WhisperASRSession] = None
         self._asr_provider: str = "volcengine"  # Track current ASR provider
-        
+
+        # 流式 ASR (Volcengine 专用)
+        self._streaming_asr: Optional[VolcengineStreamingSession] = None
+        self._streaming_asr_task: Optional[asyncio.Task] = None
+
         # TTS client - prefer Volcengine TTS with emotion, fall back to EdgeTTS
         self._tts: Optional[VolcengineTTSAdapter | EdgeTTS | OpenAITTS] = None
-        
+
         # State
         self._is_processing = False
         self._stop_event = asyncio.Event()
@@ -662,11 +666,153 @@ class VoiceHandler(AsyncStreamHandler):
             self.deps.head_wobbler.start()
         
         logger.info("Voice Handler ready! Speak to me...")
-        
+
         # Main processing loop
         while not self._stop_event.is_set():
             await asyncio.sleep(0.1)
-    
+
+    async def _start_streaming_asr(self) -> None:
+        """启动流式 ASR"""
+        if self._streaming_asr is not None:
+            # 已有会话，先停止
+            await self._stop_streaming_asr()
+
+        if not self.asr_enabled:
+            logger.info("ASR disabled, skipping")
+            return
+
+        if self._asr_provider != "volcengine":
+            logger.info(f"Streaming ASR only supports Volcengine, current: {self._asr_provider}")
+            return
+
+        try:
+            self._streaming_asr = VolcengineStreamingSession()
+            if await self._streaming_asr.start():
+                # 启动结果处理任务
+                self._streaming_asr_task = asyncio.create_task(self._handle_streaming_results())
+                logger.info("Streaming ASR started")
+            else:
+                logger.error("Failed to start streaming ASR")
+                self._streaming_asr = None
+        except Exception as e:
+            logger.error(f"Error starting streaming ASR: {e}")
+            self._streaming_asr = None
+
+    async def _stop_streaming_asr(self) -> None:
+        """停止流式 ASR 并处理结果"""
+        if self._streaming_asr is None:
+            return
+
+        try:
+            await self._streaming_asr.stop()
+        except Exception as e:
+            logger.debug("Error stopping streaming ASR: %s", e)
+
+        if self._streaming_asr_task and not self._streaming_asr_task.done():
+            try:
+                await asyncio.wait_for(self._streaming_asr_task, timeout=2.0)
+            except asyncio.TimeoutError:
+                self._streaming_asr_task.cancel()
+
+        self._streaming_asr = None
+        self._streaming_asr_task = None
+        logger.info("Streaming ASR stopped")
+
+    async def _handle_streaming_results(self) -> None:
+        """处理流式 ASR 的识别结果"""
+        if self._streaming_asr is None:
+            return
+
+        try:
+            async for result in self._streaming_asr.results():
+                if result.is_final and result.text:
+                    # 最终结果，发送给 LLM
+                    logger.info(f"Final ASR result: {result.text}")
+                    await self._process_asr_result(result.text)
+                else:
+                    # 中间结果，可以显示给用户
+                    logger.debug(f"Partial ASR result: {result.text}")
+                    # 可选：发送中间结果到 UI
+                    await self.output_queue.put(
+                        AdditionalOutputs({"role": "user", "content": result.text, "partial": True})
+                    )
+        except Exception as e:
+            logger.error(f"Error handling streaming results: {e}")
+
+    async def _process_asr_result(self, text: str) -> None:
+        """处理 ASR 识别结果（已修改为接收文本而非音频）"""
+        if not text or not text.strip():
+            return
+
+        user_text = text.strip()
+        logger.info("User said: %s", user_text)
+
+        # 发送到 UI
+        await self.output_queue.put(
+            AdditionalOutputs({"role": "user", "content": user_text})
+        )
+
+        # 获取 LLM 响应
+        logger.info("Getting LLM response...")
+        tools = self._build_tools()
+
+        # 已经在处理中，跳过
+        if self._is_processing:
+            logger.debug("Already processing, skipping")
+            return
+
+        self._is_processing = True
+        self.deps.movement_manager.set_processing(True)
+
+        try:
+            response_text, tool_call = await self._llm.chat(user_text, tools)
+
+            # 处理工具调用
+            while tool_call:
+                tool_name = tool_call["name"]
+                tool_args = tool_call["arguments"]
+                logger.info("Tool call: %s(%s)", tool_name, tool_args[:50] if len(tool_args) > 50 else tool_args)
+
+                result = await dispatch_tool_call(tool_name, tool_args, self.deps)
+                logger.debug("Tool result: %s", str(result)[:100])
+
+                response_text, tool_call = await self._llm.continue_with_tool_result(
+                    tool_name, tool_args, result
+                )
+
+            if not response_text:
+                response_text = "我理解了。"
+
+            logger.info("Assistant: %s", response_text[:100] if len(response_text) > 100 else response_text)
+
+            # 发送到 UI
+            await self.output_queue.put(
+                AdditionalOutputs({"role": "assistant", "content": response_text})
+            )
+
+            # 合成语音
+            speech_text = self._parse_speech_text(response_text)
+            await self._speak(speech_text)
+
+        except Exception as e:
+            logger.error("Error processing ASR result: %s", e, exc_info=True)
+            await self._speak("抱歉，处理时出现了错误。")
+        finally:
+            self._is_processing = False
+            self.deps.movement_manager.set_processing(False)
+
+    def _convert_to_16k(self, audio: NDArray, from_sr: int) -> NDArray:
+        """将音频转换为 16kHz"""
+        if from_sr == 16000:
+            return audio
+
+        target_sr = 16000
+        num_samples = int(len(audio) * target_sr / from_sr)
+        audio_float = audio.astype(np.float32) / 32768.0
+        audio_16k = resample(audio_float, num_samples)
+        audio_16k = np.clip(audio_16k, -1.0, 1.0)
+        return (audio_16k * 32767).astype(np.int16)
+
     async def _process_speech(self, audio_data: NDArray) -> None:
         """Process captured speech audio.
         
@@ -917,30 +1063,46 @@ class VoiceHandler(AsyncStreamHandler):
         
         # Speech detection
         is_speaking, state_changed = self._speech_detector.process(audio)
-        
+
+        # 流式 ASR 处理
         if state_changed:
             if is_speaking:
-                logger.info("Speech started")
+                # === 语音开始 ===
+                logger.info("Speech started, starting streaming ASR...")
                 self.deps.movement_manager.set_listening(True)
-                # Clear any previous audio output
+
+                # 清空之前的输出队列
                 while not self.output_queue.empty():
                     try:
                         self.output_queue.get_nowait()
                     except asyncio.QueueEmpty:
                         break
+
+                # 启动流式 ASR (仅 Volcengine 支持)
+                if self._asr_provider == "volcengine":
+                    await self._start_streaming_asr()
             else:
-                logger.info("Speech ended")
+                # === 语音结束 ===
+                logger.info("Speech ended, stopping streaming ASR...")
                 self.deps.movement_manager.set_listening(False)
-                
-                # Process collected audio
-                if self._audio_buffer:
-                    combined_audio = np.concatenate(self._audio_buffer)
-                    self._audio_buffer.clear()
-                    
-                    # Start processing in background
-                    asyncio.create_task(self._process_speech(combined_audio))
-        
-        # Buffer audio if speaking
+
+                # 停止流式 ASR 并获取最终结果
+                if self._streaming_asr is not None:
+                    asyncio.create_task(self._stop_streaming_asr())
+                else:
+                    # 降级处理：使用原来的批量 ASR
+                    if self._audio_buffer:
+                        combined_audio = np.concatenate(self._audio_buffer)
+                        self._audio_buffer.clear()
+                        asyncio.create_task(self._process_speech(combined_audio))
+
+        # 语音进行中：发送音频到流式 ASR
+        if is_speaking and self._streaming_asr is not None:
+            # 转换为 16kHz (ASR 需要)
+            audio_16k = self._convert_to_16k(audio, SAMPLE_RATE)
+            await self._streaming_asr.send_audio(audio_16k)
+
+        # 继续缓冲音频 (保留用于批量 ASR 降级)
         if is_speaking:
             self._audio_buffer.append(audio)
     
@@ -1235,6 +1397,10 @@ class VoiceHandler(AsyncStreamHandler):
         """Shutdown the handler."""
         logger.info("Shutting down Voice Handler...")
         self._stop_event.set()
+
+        # 停止流式 ASR
+        if self._streaming_asr is not None:
+            await self._stop_streaming_asr()
 
         # ASR session is self-managed, no need to close
 

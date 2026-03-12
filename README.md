@@ -1,16 +1,15 @@
 ---
-title: ClawBody
-emoji: 🦞
-colorFrom: red
-colorTo: purple
+title: Reachy Pine
+emoji: 🌲
+colorFrom: green
+colorTo: teal
 sdk: static
 pinned: false
 short_description: 让 AI 助手拥有 Reachy Mini 机器人体
 tags:
+ - reachy_pine
  - reachy_mini
  - reachy_mini_python_app
- - openclaw
- - clawson
  - embodied-ai
  - ai-assistant
  - voice-assistant
@@ -34,11 +33,11 @@ tags:
  - silero-vad
 ---
 
-# 🦞🤖 ClawBody
+# 🌲🤖 Reachy Pine
 
 **让你的 AI 助手拥有 Reachy Mini 机器人体！**
 
-ClawBody 是一个将 AI 语音助手与 Reachy Mini 机器人结合的项目，支持实时语音对话、智能表情动作、人脸追踪等功能。你的 AI 助手 Clawson 现在可以看、听、说、动了！
+Reachy Pine 是一个将 AI 语音助手与 Reachy Mini 机器人结合的项目，支持实时语音对话、智能表情动作、人脸追踪等功能。你的 AI 助手现在可以看、听、说、动了！
 
 ![Reachy Mini Dance](https://huggingface.co/spaces/pollen-robotics/reachy_mini_conversation_app/resolve/main/docs/assets/reachy_mini_dance.gif)
 
@@ -96,7 +95,7 @@ ClawBody 是一个将 AI 语音助手与 Reachy Mini 机器人结合的项目，
           │                │                      │
           ▼                ▼                      │
 ┌─────────────────────────────────────────────────┼───────────────┐
-│                      ClawBody                   │               │
+│                     Reachy Pine                 │               │
 │  ┌─────────────────────────────────────────────┼────────────┐  │
 │  │              语音处理管道                    │            │  │
 │  │  • Silero VAD (语音检测)                    │            │  │
@@ -150,8 +149,8 @@ ClawBody 是一个将 AI 语音助手与 Reachy Mini 机器人结合的项目，
 # 双击运行: install_all.bat
 
 # 方式 2: 手动安装
-git clone https://github.com/WineTer/clawbody.git
-cd clawbody
+git clone https://github.com/WineTer/reachy-pine.git
+cd reachy-pine
 
 # 安装依赖
 uv sync
@@ -180,8 +179,8 @@ notepad .env
 
 ```bash
 # 克隆项目
-git clone https://github.com/tomrikert/clawbody
-cd clawbody
+git clone https://github.com/WineTer/reachy-pine
+cd reachy-pine
 
 # 创建虚拟环境
 python -m venv .venv
@@ -198,8 +197,8 @@ cp .env.example .env
 # 启动模拟器
 reachy-mini-daemon --sim
 
-# 启动 ClawBody
-clawbody --gradio
+# 启动 Reachy Pine
+reachy-pine --gradio
 ```
 
 ---
@@ -390,7 +389,7 @@ install_pytorch_cuda.bat
 
 ## 🙏 致谢
 
-ClawBody 基于以下项目构建：
+Reachy Pine 基于以下项目构建：
 
 - [Pollen Robotics](https://www.pollen-robotics.com/) - Reachy Mini 机器人、SDK 和模拟器
 - [火山引擎](https://www.volcengine.com/) - ASR、TTS、LLM 服务

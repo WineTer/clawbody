@@ -1,4 +1,4 @@
-"""TTS system for ClawBody.
+"""TTS system for Reachy Pine.
 
 This module provides text-to-speech functionality using Volcengine (火山引擎).
 """

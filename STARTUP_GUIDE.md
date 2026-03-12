@@ -1,4 +1,4 @@
-# ClawBody 启动参数指南
+# Reachy Pine 启动参数指南
 
 ## 环境设置
 
@@ -13,8 +13,8 @@
 **方式2: 手动安装**
 ```bash
 # 1. 克隆项目（如果还没有）
-git clone https://github.com/WineTer/clawbody.git
-cd clawbody
+git clone https://github.com/WineTer/reachy-pine.git
+cd reachy-pine
 
 # 2. 安装 Python 依赖
 uv sync
@@ -40,13 +40,13 @@ notepad .env
 ### 标准启动（带视觉模型）
 ```bash
 # 方式1: 使用批处理文件
-start_clawbody.bat
+start_reachy_pine.bat
 
 # 方式2: 使用Python命令
 .venv\Scripts\python.exe -m reachy_mini_openclaw.main
 
 # 方式3: 在新窗口启动
-start "ClawBody" cmd /k "title ClawBody && .venv\Scripts\python.exe -m reachy_mini_openclaw.main"
+start "Reachy Pine" cmd /k "title Reachy Pine && .venv\Scripts\python.exe -m reachy_mini_openclaw.main"
 ```
 
 ### 快速启动（无视觉模型）
@@ -165,7 +165,7 @@ set VISION_BACKEND=auto
 
 ## 视觉系统配置
 
-ClawBody 支持多种视觉后端，可根据需求选择本地模型或在线 API。
+Reachy Pine 支持多种视觉后端，可根据需求选择本地模型或在线 API。
 
 ### 视觉后端对比
 
@@ -267,7 +267,7 @@ restart_simple.bat
 # 功能：
 # 1. 查找占用端口 7861 的进程并停止
 # 2. 等待 3 秒确保进程退出
-# 3. 启动新的 ClawBody 实例
+# 3. 启动新的 Reachy Pine 实例
 ```
 
 ### 依赖检查
@@ -346,7 +346,7 @@ start_no_vision.bat
 
 ## 命令行参数
 
-ClawBody 支持以下命令行参数，可以在启动时自定义行为：
+Reachy Pine 支持以下命令行参数，可以在启动时自定义行为：
 
 ### 基础参数
 
@@ -417,7 +417,7 @@ usage: reachy_mini_openclaw.main [-h] [--debug] [--robot-name ROBOT_NAME]
 [--no-face-tracking] [--local-vision] [--profile PROFILE]
 [--web-port WEB_PORT]
 
-ClawBody - Give your OpenClaw AI agent a physical robot body
+Reachy Pine - Give your AI assistant a physical robot body
 
 optional arguments:
   -h, --help            show this help message and exit

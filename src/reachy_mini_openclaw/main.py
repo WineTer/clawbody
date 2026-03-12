@@ -1,19 +1,19 @@
-"""ClawBody - Give your OpenClaw AI agent a physical robot body.
+"""Reachy Pine - Give your AI assistant a physical robot body.
 
 This module provides the main application that connects:
 - OpenAI Realtime API for voice I/O (speech recognition + TTS)
-- OpenClaw Gateway for AI intelligence (Clawson's brain)
+- OpenClaw Gateway for AI intelligence
 - Reachy Mini robot for physical embodiment
 
 Usage:
     # Console mode (direct audio)
-    clawbody
+    reachy-pine
 
     # With Gradio UI
-    clawbody --gradio
+    reachy-pine --gradio
 
     # With debug logging
-    clawbody --debug
+    reachy-pine --debug
 """
 
 import os
@@ -62,21 +62,21 @@ def parse_args() -> argparse.Namespace:
         Parsed arguments namespace
     """
     parser = argparse.ArgumentParser(
-        description="ClawBody - Give your OpenClaw AI agent a physical robot body",
+        description="Reachy Pine - Give your AI assistant a physical robot body",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
     # Run in console mode
-    clawbody
+    reachy-pine
 
     # Run with Gradio web UI
-    clawbody --gradio
+    reachy-pine --gradio
 
     # Connect to specific robot
-    clawbody --robot-name my-reachy
+    reachy-pine --robot-name my-reachy
 
     # Use different OpenClaw gateway
-    clawbody --gateway-url http://192.168.1.100:18790
+    reachy-pine --gateway-url http://192.168.1.100:18790
         """
     )
     
@@ -132,7 +132,7 @@ Examples:
 
 
 class ClawBodyCore:
-    """ClawBody core application controller.
+    """Reachy Pine core application controller.
     
     This class orchestrates all components:
     - Reachy Mini robot connection and movement control
@@ -546,9 +546,9 @@ class ClawBodyCore:
 
 
 class ClawBodyApp:
-    """ClawBody - Reachy Mini Apps entry point.
-    
-    This class allows ClawBody to be installed and run from
+    """Reachy Pine - Reachy Mini Apps entry point.
+
+    This class allows Reachy Pine to be installed and run from
     the Reachy Mini dashboard as a Reachy Mini App.
     """
     
@@ -556,7 +556,7 @@ class ClawBodyApp:
     custom_app_url: Optional[str] = None
     
     def run(self, reachy_mini, stop_event: threading.Event) -> None:
-        """Run ClawBody as a Reachy Mini App.
+        """Run Reachy Pine as a Reachy Mini App.
         
         Args:
             reachy_mini: Pre-initialized ReachyMini instance

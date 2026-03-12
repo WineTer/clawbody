@@ -2,12 +2,12 @@
 
 ## 快速开始
 
-在**新机器**或**新环境**中，使用以下命令快速同步 ClawBody 的完整运行环境：
+在**新机器**或**新环境**中，使用以下命令快速同步 Reachy Pine 的完整运行环境：
 
 ```bash
 # 1. 克隆项目（如果还没有）
-git clone https://github.com/tomrikert/clawbody.git
-cd clawbody
+git clone https://github.com/WineTer/reachy-pine.git
+cd reachy-pine
 
 # 2. 安装 uv（如果没有安装）
 # Windows (PowerShell)
@@ -45,7 +45,7 @@ start_vision.bat
 
 ### 可选依赖组
 
-ClawBody 支持以下可选功能组：
+Reachy Pine 支持以下可选功能组：
 
 ```bash
 # 安装基础依赖 + YOLO 人脸跟踪（推荐）
@@ -145,7 +145,7 @@ uv sync --all-extras
 
 ### Q: 可以用 pip 代替 uv 吗？
 
-**A**: 可以，但不推荐。ClawBody 的依赖管理已迁移到 uv：
+**A**: 可以，但不推荐。Reachy Pine 的依赖管理已迁移到 uv：
 
 ```bash
 # 如果必须用 pip
@@ -194,7 +194,7 @@ rmdir /s .venv  # Windows
 
 ## 版本锁定
 
-ClawBody 使用 `uv.lock` 文件锁定所有依赖的精确版本：
+Reachy Pine 使用 `uv.lock` 文件锁定所有依赖的精确版本：
 
 - ✅ **开发环境**：确保团队成员使用相同版本
 - ✅ **生产环境**：确保部署环境与开发环境一致
@@ -242,7 +242,7 @@ uv lock --upgrade
 ```bash
 # 1. 克隆代码
 git clone <repo-url>
-cd clawbody
+cd reachy-pine
 
 # 2. 同步环境（精确版本）
 uv sync --frozen --no-dev
